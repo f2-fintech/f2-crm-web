@@ -8,16 +8,16 @@ const ReactApexChart = dynamic(
 );
 
 interface MonthlyLeadChartProps {
-  data: number[];
+  data?: number[];
 }
 
 export default function MonthlyLeadChart({
-  data,
+  data = [],
 }: MonthlyLeadChartProps) {
   const series = [
     {
       name: "Leads",
-      data,
+      data: Array.isArray(data) ? data : [],
     },
   ];
 
