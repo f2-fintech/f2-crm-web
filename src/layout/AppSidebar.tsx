@@ -142,6 +142,11 @@ const AppSidebar: React.FC = () => {
     type: "main" | "others";
     index: number;
   } | null>(null);
+  const [isMounted, setIsMounted] = useState(false);
+
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
   const [subMenuHeight, setSubMenuHeight] = useState<Record<string, number>>(
     {}
   );
@@ -431,7 +436,7 @@ const AppSidebar: React.FC = () => {
       <div className="no-scrollbar flex flex-col overflow-y-auto duration-300 ease-linear">
         <nav className="mb-4">
           <div className="flex flex-col gap-4">
-            {!isLoading && (
+            {isMounted && !isLoading && (
               <>
                 {filteredNavItems.length > 0 && (
                   <div>

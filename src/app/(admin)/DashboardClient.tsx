@@ -117,6 +117,20 @@ export default function DashboardClient() {
     });
   }, [user?._id, user?.firstName, effectiveRole, notionStats?.members?.length]);
 
+  if (!mounted) {
+    return (
+      <div className="space-y-6 pb-12 animate-pulse">
+        <div className="h-20 w-full rounded-2xl bg-slate-100 dark:bg-slate-800" />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className="h-32 rounded-2xl bg-slate-100 dark:bg-slate-800" />
+          ))}
+        </div>
+        <div className="h-80 w-full rounded-2xl bg-slate-100 dark:bg-slate-800" />
+      </div>
+    );
+  }
+
   if (error && !dashboard) {
     return (
       <div className="mx-auto max-w-2xl mt-12 rounded-2xl border border-red-200 bg-red-50 p-8 text-center shadow-sm">

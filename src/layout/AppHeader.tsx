@@ -96,6 +96,11 @@ const AppHeader: React.FC = () => {
   const isAdmin = role === ROLES.SUPER_ADMIN || role === ROLES.ADMIN;
   const pathname = usePathname();
   const pageTitle = getPageTitle(pathname);
+  const [isMounted, setIsMounted] = useState(false);
+
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
 
   const handleToggle = () => {
     if (window.innerWidth >= 1024) {
@@ -209,7 +214,7 @@ const AppHeader: React.FC = () => {
             </button>
           </div>
 
-          {isAdmin && (
+          {isMounted && isAdmin && (
             <div className="hidden sm:block shrink-0">
               <IconButton title="Settings" href="/settings">
                 <Settings className="h-[17px] w-[17px]" />
