@@ -109,10 +109,13 @@ function formatPhoneDisplay(clean: string, raw: string): string {
   return raw || clean;
 }
 
+const CACHE_KEY = "crm_notion_remarks_cached_v1";
+
 // ─── Main Component ───────────────────────────────────────────────────────────
 export default function NotionAdminDashboard() {
   const [pages, setPages] = useState<SheetPage[]>([]);
   const [loading, setLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // General Filter
@@ -133,24 +136,40 @@ export default function NotionAdminDashboard() {
   const [remarksPerPage, setRemarksPerPage] = useState(20);
   const [copiedPhone, setCopiedPhone] = useState<string | null>(null);
 
-  const fetchData = async () => {
+  const fetchData = async (isManual: boolean | any = false) => {
     try {
-      setLoading(true);
+      if (isManual === true) {
+        setIsRefreshing(true);
+      }
       setError(null);
       const res = await api.get("/notion-pages/admin/remarks", { timeout: 60000 });
       const raw = res.data;
       const list = Array.isArray(raw) ? raw : (raw?.data || []);
       setPages(list);
+      try {
+        localStorage.setItem(CACHE_KEY, JSON.stringify(list));
+      } catch (_) {}
     } catch (err: any) {
       console.error("Failed to fetch notion remarks", err);
       const msg = err?.response?.data?.message || err?.message || "Failed to connect to backend server";
       setError(msg);
     } finally {
       setLoading(false);
+      setIsRefreshing(false);
     }
   };
 
   useEffect(() => {
+    try {
+      const cached = localStorage.getItem(CACHE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setPages(parsed);
+          setLoading(false);
+        }
+      }
+    } catch (_) {}
     fetchData();
   }, []);
 
@@ -495,11 +514,48 @@ export default function NotionAdminDashboard() {
     );
   };
 
-  if (loading) {
+  if (loading && pages.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh]">
-        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-indigo-600 mb-4"></div>
-        <p className="text-slate-500 font-semibold text-sm">Loading Notion Remarks & Dashboard...</p>
+      <div className="min-h-screen bg-slate-50 font-sans animate-pulse">
+        {/* Top Header Skeleton */}
+        <div className="bg-white border-b border-slate-200 px-6 lg:px-10 py-5 flex justify-between items-center">
+          <div className="flex items-center gap-3">
+            <div className="h-10 w-10 bg-indigo-100 rounded-xl" />
+            <div className="space-y-1.5">
+              <div className="h-5 w-48 bg-slate-200 rounded-md" />
+              <div className="h-3 w-64 bg-slate-100 rounded-md" />
+            </div>
+          </div>
+          <div className="h-8 w-24 bg-slate-200 rounded-xl" />
+        </div>
+
+        {/* Content Skeleton */}
+        <div className="px-6 lg:px-10 py-6 space-y-6">
+          {/* KPI Cards Skeleton */}
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+            {[1, 2, 3, 4, 5].map((i) => (
+              <div key={i} className="h-24 bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
+                <div className="h-4 w-20 bg-slate-100 rounded" />
+                <div className="h-7 w-28 bg-slate-200 rounded" />
+              </div>
+            ))}
+          </div>
+
+          {/* Tab Nav Skeleton */}
+          <div className="h-10 w-72 bg-slate-200 rounded-xl" />
+
+          {/* Main Cards Skeleton */}
+          <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
+            <div className="lg:col-span-2 h-96 bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+              <div className="h-6 w-36 bg-slate-200 rounded" />
+              <div className="h-64 bg-slate-100 rounded-xl" />
+            </div>
+            <div className="lg:col-span-3 h-96 bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+              <div className="h-6 w-44 bg-slate-200 rounded" />
+              <div className="h-64 bg-slate-100 rounded-xl" />
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
@@ -513,7 +569,7 @@ export default function NotionAdminDashboard() {
         <h2 className="text-xl font-bold text-slate-800 mb-2">Unable to load Notion Remarks</h2>
         <p className="text-sm text-slate-500 max-w-md mb-6">{error}</p>
         <button
-          onClick={fetchData}
+          onClick={() => fetchData(true)}
           className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-5 py-2.5 rounded-xl transition-all shadow-sm"
         >
           <RefreshCw size={16} /> Try Again
@@ -538,10 +594,12 @@ export default function NotionAdminDashboard() {
           </div>
         </div>
         <button
-          onClick={fetchData}
-          className="flex items-center gap-2 text-xs font-bold text-slate-600 hover:text-indigo-600 transition-colors bg-slate-50 hover:bg-indigo-50 px-4 py-2 rounded-xl border border-slate-200 hover:border-indigo-200 shadow-2xs"
+          onClick={() => fetchData(true)}
+          disabled={isRefreshing}
+          className="flex items-center gap-2 text-xs font-bold text-slate-600 hover:text-indigo-600 transition-colors bg-slate-50 hover:bg-indigo-50 px-4 py-2 rounded-xl border border-slate-200 hover:border-indigo-200 shadow-2xs disabled:opacity-60"
         >
-          <RefreshCw size={14} /> Refresh
+          <RefreshCw size={14} className={isRefreshing ? "animate-spin text-indigo-600" : ""} />
+          {isRefreshing ? "Updating..." : "Refresh"}
         </button>
       </div>
 
@@ -552,7 +610,7 @@ export default function NotionAdminDashboard() {
               <AlertCircle size={18} className="text-amber-600 flex-shrink-0" />
               <span>{error}</span>
             </div>
-            <button onClick={fetchData} className="underline font-bold hover:text-amber-900 ml-4">
+            <button onClick={() => fetchData(true)} className="underline font-bold hover:text-amber-900 ml-4">
               Retry
             </button>
           </div>
