@@ -53,7 +53,6 @@ function TrackLoanContent() {
     const isTicket = isNumericOnly && query.trim().length <= 7;
 
     const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
-    const OMS_BASE = process.env.NEXT_PUBLIC_OMS_BASE_URL || "https://admin.f2fintech.in";
 
     try {
       let ticketIdToFetch = query.trim();
@@ -78,7 +77,7 @@ function TrackLoanContent() {
         }
       }
 
-      // 2. Fetch live OMS detail (Try backend proxy first, fallback to direct OMS API)
+      // 2. Fetch live OMS detail strictly via cached backend proxy
       let detailData: any = null;
       let historyData: any[] = [];
 
@@ -89,22 +88,10 @@ function TrackLoanContent() {
           if (bJson?.data) detailData = bJson.data;
         }
       } catch (e) {
-        // Backend proxy down, fallback to direct OMS API
+        console.warn("Backend OMS detail fetch failed:", e);
       }
 
-      if (!detailData) {
-        try {
-          const directRes = await fetch(`${OMS_BASE}/api/v1/get-ticket-with-detail/${ticketIdToFetch}`);
-          if (directRes.ok) {
-            const dJson = await directRes.json();
-            if (dJson?.data) detailData = dJson.data;
-          }
-        } catch (e) {
-          console.warn("Direct OMS fetch failed:", e);
-        }
-      }
-
-      // 3. Fetch OMS History Timeline (Try backend proxy first, fallback to direct OMS API)
+      // 3. Fetch OMS History Timeline strictly via cached backend proxy
       try {
         const hBackendRes = await fetch(`${API_BASE}/leads/oms/history/${ticketIdToFetch}`);
         if (hBackendRes.ok) {
@@ -112,19 +99,7 @@ function TrackLoanContent() {
           if (Array.isArray(hJson?.data)) historyData = hJson.data;
         }
       } catch (e) {
-        // Fallback to direct OMS API
-      }
-
-      if (!historyData || historyData.length === 0) {
-        try {
-          const hRes = await fetch(`${OMS_BASE}/api/v1/get-ticket-histories/${ticketIdToFetch}`);
-          if (hRes.ok) {
-            const hJson = await hRes.json();
-            if (Array.isArray(hJson?.data)) historyData = hJson.data;
-          }
-        } catch (e) {
-          console.warn("History fetch failed:", e);
-        }
+        console.warn("Backend OMS history fetch failed:", e);
       }
 
       if (detailData) {
@@ -355,15 +330,14 @@ function TrackLoanContent() {
           <div className="space-y-6 animate-fade-in">
             {/* Status Hero Card */}
             <div
-              className={`rounded-3xl p-6 sm:p-8 text-white shadow-xl relative overflow-hidden ${
-                isDisbursed
-                  ? "bg-gradient-to-tr from-emerald-600 via-teal-600 to-emerald-700 shadow-emerald-500/20"
-                  : isRejected
+              className={`rounded-3xl p-6 sm:p-8 text-white shadow-xl relative overflow-hidden ${isDisbursed
+                ? "bg-gradient-to-tr from-emerald-600 via-teal-600 to-emerald-700 shadow-emerald-500/20"
+                : isRejected
                   ? "bg-gradient-to-tr from-rose-600 via-red-600 to-rose-700 shadow-rose-500/20"
                   : isApproved
-                  ? "bg-gradient-to-tr from-blue-600 via-indigo-600 to-blue-700 shadow-indigo-500/20"
-                  : "bg-gradient-to-tr from-indigo-700 via-purple-700 to-indigo-800 shadow-indigo-500/20"
-              }`}
+                    ? "bg-gradient-to-tr from-blue-600 via-indigo-600 to-blue-700 shadow-indigo-500/20"
+                    : "bg-gradient-to-tr from-indigo-700 via-purple-700 to-indigo-800 shadow-indigo-500/20"
+                }`}
             >
               {/* Background Shapes */}
               <div className="absolute -right-10 -bottom-10 w-64 h-64 bg-white/10 rounded-full blur-2xl pointer-events-none" />
@@ -393,17 +367,17 @@ function TrackLoanContent() {
                     {isDisbursed
                       ? "Disbursed"
                       : isRejected
-                      ? "Rejected"
-                      : isApproved
-                      ? "Approved"
-                      : status}
+                        ? "Rejected"
+                        : isApproved
+                          ? "Approved"
+                          : status}
                   </span>
                   <span className="text-xs font-semibold text-white/90 mt-1 block">
                     {isDisbursed
                       ? `₹${Number(loanData.disbursedAmount || loanData.applicationAmount).toLocaleString("en-IN")} credited`
                       : isApproved
-                      ? `₹${Number(loanData.approvedAmount || loanData.applicationAmount).toLocaleString("en-IN")} sanctioned`
-                      : `Applied for ₹${Number(loanData.applicationAmount).toLocaleString("en-IN")}`}
+                        ? `₹${Number(loanData.approvedAmount || loanData.applicationAmount).toLocaleString("en-IN")} sanctioned`
+                        : `Applied for ₹${Number(loanData.applicationAmount).toLocaleString("en-IN")}`}
                   </span>
                 </div>
               </div>

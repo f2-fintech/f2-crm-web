@@ -23,7 +23,8 @@ import {
   Mail,
   IndianRupee,
   Layers,
-  Sparkles
+  Sparkles,
+  RefreshCw
 } from "lucide-react";
 import api from "@/lib/axios";
 
@@ -31,12 +32,14 @@ interface LeadJourneyDialogProps {
   open: boolean;
   onClose: () => void;
   leadId: string | null;
+  initialLead?: any;
 }
 
-export default function LeadJourneyDialog({ open, onClose, leadId }: LeadJourneyDialogProps) {
+export default function LeadJourneyDialog({ open, onClose, leadId, initialLead }: LeadJourneyDialogProps) {
   const [loading, setLoading] = useState(false);
+  const [refreshingStatus, setRefreshingStatus] = useState(false);
   const [timeline, setTimeline] = useState<any[]>([]);
-  const [lead, setLead] = useState<any>(null);
+  const [lead, setLead] = useState<any>(initialLead || null);
   const [liveOmsData, setLiveOmsData] = useState<any>(null);
 
   // View & Filter States
@@ -45,65 +48,45 @@ export default function LeadJourneyDialog({ open, onClose, leadId }: LeadJourney
 
   useEffect(() => {
     if (open && leadId) {
-      fetchTimeline();
+      setLiveOmsData(null);
+      setTimeline([]);
+      setLead(initialLead && initialLead._id === leadId ? initialLead : null);
+      fetchTimeline(false);
     }
   }, [open, leadId]);
 
-  const fetchTimeline = async () => {
-    setLoading(true);
+  const fetchTimeline = async (forceRefresh = false) => {
+    if (forceRefresh) {
+      setRefreshingStatus(true);
+    } else {
+      setLoading(true);
+    }
     try {
-      const leadRes = await api.get(`/leads/${leadId}`);
-      const leadData = leadRes.data.data || leadRes.data;
-      setLead(leadData);
+      let leadData = initialLead && initialLead._id === leadId ? initialLead : null;
+      if (!leadData) {
+        const leadRes = await api.get(`/leads/${leadId}`);
+        leadData = leadRes.data.data || leadRes.data;
+        setLead(leadData);
+      }
 
       const omsTicketId = leadData?.omsTicketId || (!isNaN(Number(leadData?.leadId)) ? leadData.leadId : null);
+      const querySuffix = forceRefresh ? '?refresh=true' : '';
 
       if (omsTicketId) {
-        // Fetch Live OMS Data via Proxy with direct fallback
-        api.get(`/leads/oms/detail/${omsTicketId}`)
-          .then(async (res) => {
+        // Fetch Live OMS Detail in parallel without blocking dialog/history render
+        const detailPromise = api.get(`/leads/oms/detail/${omsTicketId}${querySuffix}`)
+          .then((res) => {
             if (res.data?.data) {
               setLiveOmsData(res.data.data);
-            } else {
-              const directOmsBase = process.env.NEXT_PUBLIC_OMS_BASE_URL || 'https://admin.f2fintech.in';
-              const companyId = process.env.NEXT_PUBLIC_OMS_COMPANY_ID || '101';
-              const dRes = await fetch(`${directOmsBase}/api/v1/get-ticket-with-detail/${omsTicketId}`, {
-                headers: { companyid: companyId }
-              });
-              if (dRes.ok) {
-                const dData = await dRes.json();
-                if (dData?.data) setLiveOmsData(dData.data);
-              }
             }
           })
           .catch(console.error);
 
-        // Fetch OMS Ticket History via Proxy with direct fallback
+        // Fetch OMS Ticket History (DB-first on backend = ~10ms for synced tickets)
         try {
-          let historyList: any[] = [];
-          const histRes = await api.get(`/leads/oms/history/${omsTicketId}`);
+          const histRes = await api.get(`/leads/oms/history/${omsTicketId}${querySuffix}`);
           const histData = histRes.data;
-          if (histData?.data && Array.isArray(histData.data)) {
-            historyList = histData.data;
-          }
-
-          if (historyList.length === 0) {
-            try {
-              const directOmsBase = process.env.NEXT_PUBLIC_OMS_BASE_URL || 'https://admin.f2fintech.in';
-              const companyId = process.env.NEXT_PUBLIC_OMS_COMPANY_ID || '101';
-              const directRes = await fetch(`${directOmsBase}/api/v1/get-ticket-histories/${omsTicketId}`, {
-                headers: { companyid: companyId }
-              });
-              if (directRes.ok) {
-                const dJson = await directRes.json();
-                if (Array.isArray(dJson?.data)) {
-                  historyList = dJson.data;
-                }
-              }
-            } catch (dErr) {
-              console.warn("Direct history fallback error:", dErr);
-            }
-          }
+          const historyList: any[] = Array.isArray(histData?.data) ? histData.data : [];
 
           if (historyList.length > 0) {
             const omsHistories = historyList.map((h: any) => ({
@@ -125,6 +108,10 @@ export default function LeadJourneyDialog({ open, onClose, leadId }: LeadJourney
           console.error("Failed to fetch OMS history", err);
           setTimeline([]);
         }
+
+        if (forceRefresh) {
+          await detailPromise;
+        }
       } else {
         setTimeline([]);
       }
@@ -133,6 +120,7 @@ export default function LeadJourneyDialog({ open, onClose, leadId }: LeadJourney
       setTimeline([]);
     } finally {
       setLoading(false);
+      setRefreshingStatus(false);
     }
   };
 
@@ -219,13 +207,26 @@ export default function LeadJourneyDialog({ open, onClose, leadId }: LeadJourney
           </div>
         </div>
 
-        <button
-          onClick={onClose}
-          className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-all cursor-pointer border border-transparent hover:border-slate-200"
-          aria-label="Close dialog"
-        >
-          <X size={20} strokeWidth={2.2} />
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => fetchTimeline(true)}
+            disabled={loading || refreshingStatus}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-xl border border-indigo-200/80 transition-all cursor-pointer disabled:opacity-50"
+            title="Check Latest Live OMS Status"
+          >
+            <RefreshCw size={14} className={refreshingStatus ? "animate-spin" : ""} />
+            {refreshingStatus ? "Checking..." : "Refresh Status"}
+          </button>
+
+          <button
+            onClick={onClose}
+            className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-all cursor-pointer border border-transparent hover:border-slate-200"
+            aria-label="Close dialog"
+          >
+            <X size={20} strokeWidth={2.2} />
+          </button>
+        </div>
       </div>
 
       <DialogContent
