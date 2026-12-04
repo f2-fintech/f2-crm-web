@@ -22,6 +22,7 @@ import ChangeStatusDialog from "@/components/leads/dialogs/ChangeStatusDialog";
 import useLeads from "@/hooks/useLeads";
 import useLeadFilters from "@/hooks/useLeadFilters";
 import useBulkUpload from "@/hooks/useBulkUpload";
+import api from "@/lib/axios";
 import { useEffect } from "react";
 
 export default function LeadsPage() {
@@ -42,10 +43,12 @@ export default function LeadsPage() {
     leads,
     loading,
     page,
+    limit,
     totalPages,
     total,
     search,
     changeSearch,
+    changeLimit,
     setSearch,
     setPage,
     refresh,
@@ -150,11 +153,7 @@ export default function LeadsPage() {
             const endDate = new Date(Number(year), Number(month), 0, 23, 59, 59, 999).toISOString();
 
             try {
-              await fetch('http://localhost:3001/api/leads/sync-oms', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ startDate, endDate })
-              });
+              await api.post('/leads/sync-oms', { startDate, endDate });
               alert('OMS Leads synced successfully for ' + monthStr + '!');
               refresh();
             } catch (err) {
@@ -169,7 +168,7 @@ export default function LeadsPage() {
           rows={leads}
           loading={loading}
           page={page}
-          pageSize={10}
+          pageSize={limit}
           rowCount={total}
           onPaginationChange={() => { }}
           onViewJourney={(lead) => setJourneyLeadId(lead._id)}
@@ -190,9 +189,9 @@ export default function LeadsPage() {
           <LeadPagination
             page={page}
             total={total}
-            limit={10}
+            limit={limit}
             onPageChange={setPage}
-            onLimitChange={() => { }}
+            onLimitChange={changeLimit}
           />
         </Box>
       </Stack>
@@ -238,6 +237,7 @@ export default function LeadsPage() {
         open={!!journeyLeadId}
         onClose={() => setJourneyLeadId(null)}
         leadId={journeyLeadId}
+        initialLead={leads.find((l) => l._id === journeyLeadId) || null}
       />
 
       {assignLeadId && (
