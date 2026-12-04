@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   UserCheck,
   Users,
@@ -95,6 +95,14 @@ export default function AllocateModal({
   const [previewRecords, setPreviewRecords] = useState<DriveRecordItem[]>([]);
   const [previewRecordIds, setPreviewRecordIds] = useState<string[]>([]);
   const [previewHeaders, setPreviewHeaders] = useState<string[]>([]);
+  const [highlightPreview, setHighlightPreview] = useState(false);
+
+  const previewSectionRef = useRef<HTMLDivElement>(null);
+  const previewSeqRef = useRef<number>(0);
+  const lastAutoPreviewRef = useRef<{ key: string; ts: number }>({ key: "", ts: 0 });
+  const wasOpenRef = useRef<boolean>(false);
+  const filtersSummaryRef = useRef(filtersSummary);
+  filtersSummaryRef.current = filtersSummary;
 
   // Subordinate employees under selected manager
   const [filteredEmployees, setFilteredEmployees] = useState<EmployeeInfo[]>([]);
@@ -204,26 +212,32 @@ export default function AllocateModal({
 
   // Function to load balanced preview from backend
   const loadBalancedPreview = useCallback(
-    async (countToPreview: number) => {
+    async (countToPreview: number, scrollToSection = false) => {
       if (!fileId) return;
+      const reqId = ++previewSeqRef.current;
+      const activeFilters = filtersSummaryRef.current;
+
       setLoadingPreview(true);
       setError("");
       try {
         const res = await driveAllocationService.previewRecords({
           sourceFileId: fileId,
           count: countToPreview,
-          city: filtersSummary?.city || undefined,
-          state: filtersSummary?.state || undefined,
-          year: filtersSummary?.year || undefined,
-          category: filtersSummary?.category || undefined,
-          cibilMin: filtersSummary?.cibilMin,
-          lender: filtersSummary?.lender || undefined,
-          customColumn: filtersSummary?.customColumn || undefined,
-          customValue: filtersSummary?.customValue || undefined,
-          minAmount: filtersSummary?.minAmount,
-          maxAmount: filtersSummary?.maxAmount,
-          filters: filtersSummary?.filters,
+          city: activeFilters?.city || undefined,
+          state: activeFilters?.state || undefined,
+          year: activeFilters?.year || undefined,
+          category: activeFilters?.category || undefined,
+          cibilMin: activeFilters?.cibilMin,
+          lender: activeFilters?.lender || undefined,
+          customColumn: activeFilters?.customColumn || undefined,
+          customValue: activeFilters?.customValue || undefined,
+          minAmount: activeFilters?.minAmount,
+          maxAmount: activeFilters?.maxAmount,
+          filters: activeFilters?.filters,
         });
+
+        // Ignore stale out-of-order responses
+        if (reqId !== previewSeqRef.current) return;
 
         setPreviewTotalMatching(res.totalMatching);
         setPreviewSelectedCount(res.selectedCount);
@@ -246,48 +260,69 @@ export default function AllocateModal({
         if (res.headers && res.headers.length > 0) {
           setPreviewHeaders(res.headers);
         }
+
+        if (scrollToSection) {
+          setTimeout(() => {
+            previewSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+            setHighlightPreview(true);
+            setTimeout(() => setHighlightPreview(false), 1200);
+          }, 50);
+        }
       } catch (err: any) {
+        if (reqId !== previewSeqRef.current) return;
+        const rawMsg = err?.response?.data?.message;
+        const msgText = Array.isArray(rawMsg) ? rawMsg.join(", ") : rawMsg;
+        const statusInfo = err?.response?.status ? ` (HTTP ${err.response.status})` : "";
         setError(
-          err.response?.data?.message ||
-            "Preview generate karne me error aaya. Kripya punah prayas karein."
+          msgText ||
+            `${err?.message || "Server connection error"}${statusInfo} — Preview generate karne me error aaya. Kripya punah prayas karein.`
         );
       } finally {
-        setLoadingPreview(false);
+        if (reqId === previewSeqRef.current) {
+          setLoadingPreview(false);
+        }
       }
     },
-    [fileId, filtersSummary]
+    [fileId]
   );
 
   useEffect(() => {
-    if (open) {
-      setSelectedManagerId("");
-      setSelectedEmployeeIds([]);
-      setRemarks("");
-      setError("");
-      setFilteredEmployees([]);
-      setEmployeeSheets([]);
-      setSheetMode("new");
-      setSelectedPageId("");
-      if (fileHeaders && fileHeaders.length > 0) {
-        setPreviewHeaders(fileHeaders);
-      } else {
-        setPreviewHeaders([]);
-      }
-      const count = selectedCount > 0 ? selectedCount : 50;
-      setBatchCount(count);
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
 
-      const today = new Date().toLocaleDateString("en-GB").replace(/\//g, "-");
-      setTargetSheetName(`${fileName} - ${today}`);
+    const isFreshOpen = !wasOpenRef.current;
+    wasOpenRef.current = true;
+    if (!isFreshOpen) return;
 
-      // If user selected explicit records with checkboxes, don't auto-fetch random preview
-      if (selectedRecordIds && selectedRecordIds.length > 0) {
-        setPreviewTotalMatching(selectedRecordIds.length);
-        setPreviewSelectedCount(selectedRecordIds.length);
-        setPreviewRecordIds(selectedRecordIds);
-      } else if (fileId) {
-        // Auto-fetch balanced preview for initial batch
-        loadBalancedPreview(count);
-      }
+    setSelectedManagerId("");
+    setSelectedEmployeeIds([]);
+    setRemarks("");
+    setError("");
+    setFilteredEmployees([]);
+    setEmployeeSheets([]);
+    setSheetMode("new");
+    setSelectedPageId("");
+    if (fileHeaders && fileHeaders.length > 0) {
+      setPreviewHeaders(fileHeaders);
+    } else {
+      setPreviewHeaders([]);
+    }
+    const count = selectedCount > 0 ? selectedCount : 50;
+    setBatchCount(count);
+
+    const today = new Date().toLocaleDateString("en-GB").replace(/\//g, "-");
+    setTargetSheetName(`${fileName} - ${today}`);
+
+    // If user selected explicit records with checkboxes, don't auto-fetch random preview
+    if (selectedRecordIds && selectedRecordIds.length > 0) {
+      setPreviewTotalMatching(selectedRecordIds.length);
+      setPreviewSelectedCount(selectedRecordIds.length);
+      setPreviewRecordIds(selectedRecordIds);
+    } else if (fileId) {
+      lastAutoPreviewRef.current = { key: `${fileId}:${count}`, ts: Date.now() };
+      loadBalancedPreview(count, false);
     }
   }, [open, fileName, fileId, selectedCount, selectedRecordIds, fileHeaders, loadBalancedPreview]);
 
@@ -295,8 +330,13 @@ export default function AllocateModal({
   useEffect(() => {
     if (!open || !fileId || (selectedRecordIds && selectedRecordIds.length > 0)) return;
     const targetCount = batchCount * Math.max(1, selectedEmployeeIds.length);
+    const key = `${fileId}:${targetCount}`;
+    if (lastAutoPreviewRef.current.key === key && Date.now() - lastAutoPreviewRef.current.ts < 1500) {
+      return;
+    }
     const timer = setTimeout(() => {
-      loadBalancedPreview(targetCount);
+      lastAutoPreviewRef.current = { key, ts: Date.now() };
+      loadBalancedPreview(targetCount, false);
     }, 400);
     return () => clearTimeout(timer);
   }, [open, fileId, batchCount, selectedEmployeeIds.length, selectedRecordIds, loadBalancedPreview]);
@@ -558,7 +598,7 @@ export default function AllocateModal({
 
                 <button
                   type="button"
-                  onClick={() => loadBalancedPreview(batchCount * Math.max(1, selectedEmployeeIds.length))}
+                  onClick={() => loadBalancedPreview(batchCount * Math.max(1, selectedEmployeeIds.length), true)}
                   disabled={loadingPreview}
                   className="flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white px-4 py-2 text-xs font-bold shadow-sm transition active:scale-95 disabled:opacity-50 whitespace-nowrap h-[36px] cursor-pointer"
                   title="Randomly picks matching rows with equal state distribution"
@@ -662,13 +702,36 @@ export default function AllocateModal({
               )}
             </div>
 
-            <p className="text-[11px] text-slate-400">
-              Rows are picked at random without duplicates. Each selected employee receives their own unique non-overlapping slice and Notion Sheet.
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] text-slate-400">
+                Rows are picked at random without duplicates. Each selected employee receives their own unique non-overlapping slice and Notion Sheet.
+              </p>
+              {previewRecords.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    previewSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    setHighlightPreview(true);
+                    setTimeout(() => setHighlightPreview(false), 1200);
+                  }}
+                  className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1 rounded-lg transition cursor-pointer shrink-0"
+                >
+                  <CheckCircle2 size={12} />
+                  Preview Ready ({previewRecords.length} rows • {stateEntries.length} states) — View ↓
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Section 2: Review and allocate (Cohesive Modern SaaS Card) */}
-          <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5 shadow-xs space-y-3.5">
+          <div
+            ref={previewSectionRef}
+            className={`rounded-2xl border bg-slate-50/70 p-4 sm:p-5 shadow-xs space-y-3.5 transition-all duration-300 ${
+              highlightPreview
+                ? "border-indigo-500 ring-2 ring-indigo-500/30 bg-indigo-50/20"
+                : "border-slate-200"
+            }`}
+          >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/80 pb-3">
               <div className="flex items-center gap-2">
                 <span className="flex h-5 w-5 items-center justify-center rounded-full bg-indigo-100 text-indigo-700 text-[11px] font-bold">2</span>
@@ -692,7 +755,7 @@ export default function AllocateModal({
 
                 <button
                   type="button"
-                  onClick={() => loadBalancedPreview(batchCount * Math.max(1, selectedEmployeeIds.length))}
+                  onClick={() => loadBalancedPreview(batchCount * Math.max(1, selectedEmployeeIds.length), false)}
                   disabled={loadingPreview}
                   className="text-xs text-indigo-600 hover:text-indigo-800 flex items-center gap-1 font-semibold transition ml-2 cursor-pointer"
                 >
