@@ -550,8 +550,25 @@ export default function AvailableRecordsTable({
 
   const isColAmount = (colName: string) => {
     return Boolean(
-      colName && /(amount|eligib|loan|limit|salary|income)/i.test(colName)
+      colName && /(amount|eligib|loan|limit|salary|income|value)/i.test(colName)
     );
+  };
+
+  const formatShortRupees = (val?: number) => {
+    if (val === undefined || isNaN(val) || val <= 0) return "";
+    if (val >= 10000000) {
+      const cr = val / 10000000;
+      return `₹${Number.isInteger(cr) ? cr : cr.toFixed(2).replace(/\.?0+$/, "")}Cr`;
+    }
+    if (val >= 100000) {
+      const l = val / 100000;
+      return `₹${Number.isInteger(l) ? l : l.toFixed(2).replace(/\.?0+$/, "")}L`;
+    }
+    if (val >= 1000) {
+      const k = val / 1000;
+      return `₹${Number.isInteger(k) ? k : k.toFixed(1).replace(/\.?0+$/, "")}k`;
+    }
+    return `₹${val.toLocaleString("en-IN")}`;
   };
 
   // If customFilters prop is passed, use it; otherwise fallback to single customColumn
@@ -617,10 +634,12 @@ export default function AvailableRecordsTable({
     onCustomFiltersChange?.(list);
 
     if (index === 0) {
-      if (updates.column !== undefined) onCustomColumnChange?.(updates.column);
-      if (updatedItem.value !== undefined) onCustomValueChange?.(updatedItem.value);
-      if (updates.minAmount !== undefined) onMinAmountChange?.(updates.minAmount);
-      if (updates.maxAmount !== undefined) onMaxAmountChange?.(updates.maxAmount);
+      if ("column" in updates) onCustomColumnChange?.(updatedItem.column || "");
+      if ("value" in updates || "values" in updates || "column" in updates) {
+        onCustomValueChange?.(updatedItem.value || "");
+      }
+      if ("minAmount" in updates) onMinAmountChange?.(updatedItem.minAmount);
+      if ("maxAmount" in updates) onMaxAmountChange?.(updatedItem.maxAmount);
     }
   };
 
@@ -628,10 +647,11 @@ export default function AvailableRecordsTable({
     const list = activeFiltersList.filter((_, i) => i !== index);
     onCustomFiltersChange?.(list);
     if (index === 0) {
-      onCustomColumnChange?.("");
-      onCustomValueChange?.("");
-      onMinAmountChange?.(undefined);
-      onMaxAmountChange?.(undefined);
+      const nextFirst = list[0];
+      onCustomColumnChange?.(nextFirst?.column || "");
+      onCustomValueChange?.(nextFirst?.value || "");
+      onMinAmountChange?.(nextFirst?.minAmount);
+      onMaxAmountChange?.(nextFirst?.maxAmount);
     }
   };
 
@@ -721,14 +741,24 @@ export default function AvailableRecordsTable({
     // 2. Eligibility / Amount column
     if (
       lowerCol.includes("amount") ||
-      lowerCol.includes("eligibility") ||
-      lowerCol.includes("loan")
+      lowerCol.includes("eligib") ||
+      lowerCol.includes("loan") ||
+      lowerCol.includes("salary") ||
+      lowerCol.includes("income")
     ) {
-      const numVal = rawVal
-        ? Number(rawVal.replace(/[^0-9.-]+/g, ""))
+      const cleaned = rawVal
+        ? rawVal.replace(/₹|rs\.?|inr|\/-|,/gi, "").trim()
+        : "";
+      const numVal = cleaned
+        ? Number(cleaned.replace(/[^0-9.-]+/g, ""))
         : record.eligibilityAmount;
-      if (!numVal || isNaN(numVal))
-        return <span className="text-gray-400">--</span>;
+      if (!numVal || isNaN(numVal)) {
+        return rawVal ? (
+          <span className="text-emerald-700 font-bold">{rawVal}</span>
+        ) : (
+          <span className="text-gray-400">--</span>
+        );
+      }
       return (
         <span className="flex items-center gap-0.5 text-emerald-700 font-bold">
           <IndianRupee size={12} />
@@ -1015,6 +1045,7 @@ export default function AvailableRecordsTable({
                       handleUpdateFilterRow(idx, {
                         column: e.target.value,
                         value: "",
+                        values: [],
                         minAmount: undefined,
                         maxAmount: undefined,
                       });
@@ -1043,17 +1074,16 @@ export default function AvailableRecordsTable({
                           </span>
                           <input
                             type="number"
-                            placeholder="Min"
+                            placeholder="Min (e.g. 3000000)"
                             value={flt.minAmount ?? ""}
                             onChange={(e) => {
-                              const val = e.target.value
-                                ? Number(e.target.value)
-                                : undefined;
+                              const raw = e.target.value.trim();
+                              const val = raw !== "" ? Number(raw) : undefined;
                               handleUpdateFilterRow(idx, {
                                 minAmount: val,
                               });
                             }}
-                            className="h-8 w-24 sm:w-28 rounded-lg border border-gray-200 bg-white pl-5 pr-2 text-xs font-medium text-gray-800 placeholder-gray-400 focus:border-indigo-500 focus:outline-none transition"
+                            className="h-8 w-28 sm:w-32 rounded-lg border border-gray-200 bg-white pl-5 pr-2 text-xs font-medium text-gray-800 placeholder-gray-400 focus:border-indigo-500 focus:outline-none transition"
                           />
                         </div>
                         <span className="text-xs text-gray-400 font-medium">to</span>
@@ -1063,27 +1093,35 @@ export default function AvailableRecordsTable({
                           </span>
                           <input
                             type="number"
-                            placeholder="Max"
+                            placeholder="Max (e.g. 5000000)"
                             value={flt.maxAmount ?? ""}
                             onChange={(e) => {
-                              const val = e.target.value
-                                ? Number(e.target.value)
-                                : undefined;
+                              const raw = e.target.value.trim();
+                              const val = raw !== "" ? Number(raw) : undefined;
                               handleUpdateFilterRow(idx, {
                                 maxAmount: val,
                               });
                             }}
-                            className="h-8 w-24 sm:w-28 rounded-lg border border-gray-200 bg-white pl-5 pr-2 text-xs font-medium text-gray-800 placeholder-gray-400 focus:border-indigo-500 focus:outline-none transition"
+                            className="h-8 w-28 sm:w-32 rounded-lg border border-gray-200 bg-white pl-5 pr-2 text-xs font-medium text-gray-800 placeholder-gray-400 focus:border-indigo-500 focus:outline-none transition"
                           />
                         </div>
+
+                        {(flt.minAmount !== undefined || flt.maxAmount !== undefined) && (
+                          <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-md">
+                            {flt.minAmount !== undefined ? formatShortRupees(flt.minAmount) || "₹0" : "₹0"}
+                            {" – "}
+                            {flt.maxAmount !== undefined ? formatShortRupees(flt.maxAmount) : "Max+"}
+                          </span>
+                        )}
 
                         {/* Quick Presets */}
                         <div className="hidden md:flex items-center gap-1 ml-1">
                           {[
-                            { label: "50k-1L", min: 50000, max: 100000 },
-                            { label: "1L-2.5L", min: 100000, max: 250000 },
-                            { label: "2.5L-5L", min: 250000, max: 500000 },
-                            { label: "5L+", min: 500000, max: undefined },
+                            { label: "50k-5L", min: 50000, max: 500000 },
+                            { label: "5L-10L", min: 500000, max: 1000000 },
+                            { label: "10L-30L", min: 1000000, max: 3000000 },
+                            { label: "30L-50L", min: 3000000, max: 5000000 },
+                            { label: "50L+", min: 5000000, max: undefined },
                           ].map((p) => {
                             const isSel =
                               flt.minAmount === p.min &&

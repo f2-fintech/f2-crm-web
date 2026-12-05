@@ -304,6 +304,12 @@ export default function AllocateModal({
     setEmployeeSheets([]);
     setSheetMode("new");
     setSelectedPageId("");
+    // Reset previous preview state so stale counts/records never flash on reopen
+    setPreviewTotalMatching(0);
+    setPreviewSelectedCount(0);
+    setPreviewStateCounts({});
+    setPreviewRecords([]);
+    setPreviewRecordIds([]);
     if (fileHeaders && fileHeaders.length > 0) {
       setPreviewHeaders(fileHeaders);
     } else {
@@ -321,7 +327,8 @@ export default function AllocateModal({
       setPreviewSelectedCount(selectedRecordIds.length);
       setPreviewRecordIds(selectedRecordIds);
     } else if (fileId) {
-      lastAutoPreviewRef.current = { key: `${fileId}:${count}`, ts: Date.now() };
+      const filterSig = JSON.stringify(filtersSummaryRef.current || {});
+      lastAutoPreviewRef.current = { key: `${fileId}:${count}:${filterSig}`, ts: Date.now() };
       loadBalancedPreview(count, false);
     }
   }, [open, fileName, fileId, selectedCount, selectedRecordIds, fileHeaders, loadBalancedPreview]);
@@ -330,16 +337,17 @@ export default function AllocateModal({
   useEffect(() => {
     if (!open || !fileId || (selectedRecordIds && selectedRecordIds.length > 0)) return;
     const targetCount = batchCount * Math.max(1, selectedEmployeeIds.length);
-    const key = `${fileId}:${targetCount}`;
+    const filterSig = JSON.stringify(filtersSummary || {});
+    const key = `${fileId}:${targetCount}:${filterSig}`;
     if (lastAutoPreviewRef.current.key === key && Date.now() - lastAutoPreviewRef.current.ts < 1500) {
       return;
     }
     const timer = setTimeout(() => {
       lastAutoPreviewRef.current = { key, ts: Date.now() };
       loadBalancedPreview(targetCount, false);
-    }, 400);
+    }, 350);
     return () => clearTimeout(timer);
-  }, [open, fileId, batchCount, selectedEmployeeIds.length, selectedRecordIds, loadBalancedPreview]);
+  }, [open, fileId, batchCount, selectedEmployeeIds.length, selectedRecordIds, filtersSummary, loadBalancedPreview]);
 
   // When Manager changes, dynamically filter employees reporting to that manager
   // And include the selected Manager in the list so data can be allocated directly to them
@@ -516,7 +524,13 @@ export default function AllocateModal({
         <div className="p-6 space-y-5 overflow-y-auto flex-1">
           
           {/* Active Filters Bar (if any applied) */}
-          {filtersSummary && (filtersSummary.state || filtersSummary.city || filtersSummary.year || filtersSummary.minAmount !== undefined) && (
+          {filtersSummary &&
+            (filtersSummary.state ||
+              filtersSummary.city ||
+              filtersSummary.year ||
+              filtersSummary.minAmount !== undefined ||
+              filtersSummary.maxAmount !== undefined ||
+              (filtersSummary.filters && filtersSummary.filters.length > 0)) && (
             <div className="rounded-xl bg-indigo-50/60 border border-indigo-100 px-3.5 py-2 text-xs flex flex-wrap items-center gap-2">
               <span className="font-bold text-indigo-900 flex items-center gap-1">
                 <Layers size={13} className="text-indigo-600" /> Active Filters:
@@ -536,10 +550,31 @@ export default function AllocateModal({
                   Year: {filtersSummary.year}
                 </span>
               )}
-              {filtersSummary.minAmount !== undefined && (
-                <span className="bg-white border border-emerald-200 text-emerald-800 px-2 py-0.5 rounded-md font-semibold text-[11px]">
-                  Min: ₹{filtersSummary.minAmount.toLocaleString("en-IN")}
-                </span>
+              {filtersSummary.filters && filtersSummary.filters.length > 0 ? (
+                filtersSummary.filters.map((flt, idx) => (
+                  <span
+                    key={idx}
+                    className="bg-white border border-emerald-200 text-emerald-800 px-2 py-0.5 rounded-md font-semibold text-[11px]"
+                  >
+                    {flt.column}:{" "}
+                    {flt.minAmount !== undefined || flt.maxAmount !== undefined
+                      ? `${flt.minAmount !== undefined ? `₹${flt.minAmount.toLocaleString("en-IN")}` : "₹0"} – ${flt.maxAmount !== undefined ? `₹${flt.maxAmount.toLocaleString("en-IN")}` : "Max+"}`
+                      : flt.values?.join(", ") || flt.value}
+                  </span>
+                ))
+              ) : (
+                <>
+                  {filtersSummary.minAmount !== undefined && (
+                    <span className="bg-white border border-emerald-200 text-emerald-800 px-2 py-0.5 rounded-md font-semibold text-[11px]">
+                      Min: ₹{filtersSummary.minAmount.toLocaleString("en-IN")}
+                    </span>
+                  )}
+                  {filtersSummary.maxAmount !== undefined && (
+                    <span className="bg-white border border-emerald-200 text-emerald-800 px-2 py-0.5 rounded-md font-semibold text-[11px]">
+                      Max: ₹{filtersSummary.maxAmount.toLocaleString("en-IN")}
+                    </span>
+                  )}
+                </>
               )}
             </div>
           )}
