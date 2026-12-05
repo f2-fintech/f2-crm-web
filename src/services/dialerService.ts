@@ -50,16 +50,62 @@ export interface TeamMember {
   dialerExtension?: string;
 }
 
+export interface AgentLeaderboardItem {
+  rank: number;
+  id: string;
+  name: string;
+  code: string;
+  totalCalls: number;
+  answeredCalls: number;
+  unansweredCalls: number;
+  connectRate: number;
+  talkTimeSeconds: number;
+  talkTimeFormatted: string;
+  avgDurationSeconds: number;
+  avgDurationFormatted: string;
+  remarksCount: number;
+  score: number;
+}
+
+export interface PerformanceSheetRow {
+  sn: number;
+  agentName: string;
+  agentId: string;
+  offered: number;
+  connected: number;
+  missed: number;
+  connectRate: number;
+  totalTalkSeconds: number;
+  totalTalk: string;
+  loginTime: string;
+  logoutTime: string;
+  loginHrsSeconds: number;
+  loginHrs: string;
+  idleTimeSeconds: number;
+  idleTime: string;
+  remarksCount: number;
+  rank: number | null;
+  score: number;
+}
+
 export interface CallLogsResponse {
   success: boolean;
   total: number;
   data: CallLogItem[];
   teamMembers?: TeamMember[];
+  leaderboard?: AgentLeaderboardItem[];
+  performanceSheet?: PerformanceSheetRow[];
   stats: {
     totalCalls: number;
     answeredCalls: number;
     unansweredCalls: number;
     uniqueAgents: number;
+    totalTalkTimeSeconds?: number;
+    totalTalkTimeFormatted?: string;
+    connectRate?: number;
+    highestConnectedAgent?: AgentLeaderboardItem | null;
+    highestTalkTimeAgent?: AgentLeaderboardItem | null;
+    topPerformer?: AgentLeaderboardItem | null;
   };
 }
 

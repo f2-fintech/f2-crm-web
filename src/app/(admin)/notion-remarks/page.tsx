@@ -109,7 +109,39 @@ function formatPhoneDisplay(clean: string, raw: string): string {
   return raw || clean;
 }
 
-const CACHE_KEY = "crm_notion_remarks_cached_v1";
+const EMPTY_DISPOSITION_VALUES = new Set([
+  "",
+  "-",
+  "—",
+  "null",
+  "undefined",
+  "pending",
+  "select",
+  "select...",
+  "select disposition",
+  "none",
+  "n/a",
+  "na",
+]);
+
+const EMPTY_NOTE_VALUES = new Set([
+  "",
+  "-",
+  "—",
+  "null",
+  "undefined",
+  "none",
+  "n/a",
+  "na",
+]);
+
+function normalizeTextValue(val: unknown, emptySet: Set<string>): string {
+  if (val === null || val === undefined) return "";
+  const trimmed = String(val).trim();
+  return emptySet.has(trimmed.toLowerCase()) ? "" : trimmed;
+}
+
+const CACHE_KEY = "crm_notion_remarks_cached_v2";
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 export default function NotionAdminDashboard() {
@@ -218,7 +250,10 @@ export default function NotionAdminDashboard() {
       
       const pageTotal = Number(page.totalRows) || (Array.isArray(page.rows) ? page.rows.length : 0);
       const pageFilled = Number(page.remarksFilled) || 0;
-      const pageEmpty = Number(page.remarksEmpty) || Math.max(0, pageTotal - pageFilled);
+      const pageEmpty =
+        page.remarksEmpty !== undefined && page.remarksEmpty !== null
+          ? Number(page.remarksEmpty)
+          : Math.max(0, pageTotal - pageFilled);
 
       totalLeads += pageTotal;
       teamMap[teamName].total += pageTotal;
@@ -234,21 +269,24 @@ export default function NotionAdminDashboard() {
         
         // 1. Get real remark text from feedback_notes or dynamic remark columns (NEVER from disposition)
         let remarkText = "";
-        if (row.feedback_notes && String(row.feedback_notes).trim()) {
-          remarkText = String(row.feedback_notes).trim();
-        } else if (row.Remarks && String(row.Remarks).trim()) {
-          remarkText = String(row.Remarks).trim();
-        } else if (row.remarks && String(row.remarks).trim()) {
-          remarkText = String(row.remarks).trim();
+        const feedbackNote = normalizeTextValue(row.feedback_notes, EMPTY_NOTE_VALUES);
+        const remarksUpper = normalizeTextValue(row.Remarks, EMPTY_NOTE_VALUES);
+        const remarksLower = normalizeTextValue(row.remarks, EMPTY_NOTE_VALUES);
+        if (feedbackNote) {
+          remarkText = feedbackNote;
+        } else if (remarksUpper) {
+          remarkText = remarksUpper;
+        } else if (remarksLower) {
+          remarkText = remarksLower;
         } else {
           const found = remarkCols
             .filter(k => k && k.toLowerCase() !== "disposition")
-            .map(k => String(row[k] || "").trim())
+            .map(k => normalizeTextValue(row[k], EMPTY_NOTE_VALUES))
             .find(v => v !== "");
           if (found) remarkText = found;
         }
 
-        const disposition = String(row.disposition || row.Disposition || "").trim();
+        const disposition = normalizeTextValue(row.disposition ?? row.Disposition, EMPTY_DISPOSITION_VALUES);
         const textToAnalyze = remarkText || disposition;
 
         // 2. Extract Lead Phone
@@ -728,7 +766,10 @@ export default function NotionAdminDashboard() {
                   const isOpen = expandedPage === page._id;
                   const total = Number(page.totalRows) || (Array.isArray(page.rows) ? page.rows.length : 0);
                   const filled = Number(page.remarksFilled) || 0;
-                  const empty = Number(page.remarksEmpty) || Math.max(0, total - filled);
+                  const empty =
+                    page.remarksEmpty !== undefined && page.remarksEmpty !== null
+                      ? Number(page.remarksEmpty)
+                      : Math.max(0, total - filled);
                   const pct = total > 0 ? Math.min(100, Math.round((filled / total) * 100)) : 0;
                   return (
                     <div key={page._id} className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">

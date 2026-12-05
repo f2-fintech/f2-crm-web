@@ -29,14 +29,44 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
+  Trophy,
+  MessageSquare,
+  Timer,
+  Award,
+  FileText,
+  Printer,
 } from "lucide-react";
 import {
   dialerService,
   CallLogItem,
   CallLogsResponse,
   TeamMember,
+  AgentLeaderboardItem,
+  PerformanceSheetRow,
 } from "@/services/dialerService";
 import { useAuth } from "@/hooks/useAuth";
+
+function parseDurationSecondsClient(raw?: string | null): number {
+  if (!raw) return 0;
+  const str = String(raw).trim();
+  if (!str || str === "0" || str === "00:00:00" || str === "--") return 0;
+  if (str.includes(":")) {
+    const parts = str.split(":").map((p) => Number(p.trim()));
+    if (parts.some((n) => !Number.isFinite(n) || n < 0)) return 0;
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+  }
+  const num = Number(str);
+  return Number.isFinite(num) && num > 0 ? Math.round(num) : 0;
+}
+
+function formatDurationHMSClient(totalSeconds: number): string {
+  const safe = Math.max(0, Math.round(totalSeconds));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  return [hrs, mins, secs].map((v) => String(v).padStart(2, "0")).join(":");
+}
 
 export default function DialerPage() {
   const { user, role, isSuperAdmin, isAdmin } = useAuth();
@@ -44,7 +74,20 @@ export default function DialerPage() {
 
   const [logs, setLogs] = useState<CallLogItem[]>([]);
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
-  const [stats, setStats] = useState({
+  const [backendLeaderboard, setBackendLeaderboard] = useState<AgentLeaderboardItem[]>([]);
+  const [backendPerfSheet, setBackendPerfSheet] = useState<PerformanceSheetRow[]>([]);
+  const [stats, setStats] = useState<{
+    totalCalls: number;
+    answeredCalls: number;
+    unansweredCalls: number;
+    uniqueAgents: number;
+    totalTalkTimeSeconds?: number;
+    totalTalkTimeFormatted?: string;
+    connectRate?: number;
+    highestConnectedAgent?: AgentLeaderboardItem | null;
+    highestTalkTimeAgent?: AgentLeaderboardItem | null;
+    topPerformer?: AgentLeaderboardItem | null;
+  }>({
     totalCalls: 0,
     answeredCalls: 0,
     unansweredCalls: 0,
@@ -52,6 +95,15 @@ export default function DialerPage() {
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Live auto-refresh & simplified workspace view tabs
+  const [liveAutoRefresh, setLiveAutoRefresh] = useState<boolean>(true);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string>("");
+  const [activeView, setActiveView] = useState<"logs" | "ranking" | "remarks" | "performance">("logs");
+  const [rankingSortBy, setRankingSortBy] = useState<"score" | "connected" | "talktime">("score");
+  const [expandedRemarkAgent, setExpandedRemarkAgent] = useState<string | null>(null);
+  const [perfAgentSearch, setPerfAgentSearch] = useState<string>("");
+  const [lowTalkThresholdMin, setLowTalkThresholdMin] = useState<number>(70);
 
   // Filters
   const todayStr = useMemo(() => {
@@ -110,9 +162,9 @@ export default function DialerPage() {
     }
   };
 
-  // Fetch call logs
-  const fetchCallLogs = useCallback(async () => {
-    setLoading(true);
+  // Fetch call logs (supports silent background polling when liveAutoRefresh is active)
+  const fetchCallLogs = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     setError(null);
     try {
       const from = `${fromDate} 00:00:00`;
@@ -134,26 +186,55 @@ export default function DialerPage() {
         if (res.teamMembers) {
           setTeamMembers(res.teamMembers);
         }
+        if (Array.isArray(res.leaderboard)) {
+          setBackendLeaderboard(res.leaderboard);
+        } else {
+          setBackendLeaderboard([]);
+        }
+        if (Array.isArray(res.performanceSheet)) {
+          setBackendPerfSheet(res.performanceSheet);
+        } else {
+          setBackendPerfSheet([]);
+        }
+        setLastSyncedAt(
+          new Date().toLocaleTimeString("en-IN", {
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+          })
+        );
       } else {
         setLogs([]);
+        setBackendLeaderboard([]);
+        setBackendPerfSheet([]);
       }
     } catch (err: any) {
-      setError(
-        err.response?.data?.message ||
-          err.message ||
-          "Failed to connect to local dialer (192.168.1.220)"
-      );
-      setLogs([]);
+      if (!silent) {
+        setError(
+          err.response?.data?.message ||
+            err.message ||
+            "Failed to connect to local dialer (192.168.1.220)"
+        );
+        setLogs([]);
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [fromDate, toDate, searchPhone, selectedAgent, limit]);
 
   useEffect(() => {
     if (isAdmin || isSuperAdmin) {
-      fetchCallLogs();
+      fetchCallLogs(false);
     }
   }, [fetchCallLogs, isAdmin, isSuperAdmin]);
+
+  useEffect(() => {
+    if (!liveAutoRefresh || (!isAdmin && !isSuperAdmin)) return;
+    const interval = setInterval(() => {
+      fetchCallLogs(true);
+    }, 30000);
+    return () => clearInterval(interval);
+  }, [liveAutoRefresh, fetchCallLogs, isAdmin, isSuperAdmin]);
 
   // Unique agents combining all team members + agents in logs
   const uniqueAgents = useMemo(() => {
@@ -274,6 +355,224 @@ export default function DialerPage() {
     setCurrentPage(1);
   }, [fromDate, toDate, searchPhone, selectedAgent, selectedCallType, limit]);
 
+  // Computed Agent Performance Leaderboard & Remarks Summary (uses backend leaderboard or computes cleanly from logs)
+  const performanceSummary = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        code: string;
+        totalCalls: number;
+        answeredCalls: number;
+        unansweredCalls: number;
+        talkTimeSeconds: number;
+        remarksCount: number;
+        remarkItems: Array<{
+          logId: string;
+          phone: string;
+          customerName: string;
+          disposition: string;
+          subDisposition: string;
+          remark: string;
+          duration: string;
+          startTime: string;
+          recordingPath?: string | null;
+          rawLog: CallLogItem;
+        }>;
+      }
+    >();
+
+    let totalTalkSeconds = 0;
+
+    logs.forEach((log) => {
+      const code = (log.agent_name || log.extension_no || "").trim();
+      const name = (log.employee_code || "").trim() || (code ? `Agent ${code}` : "Unknown Agent");
+      const key = (name || code).toLowerCase();
+      if (!key) return;
+
+      const durationStr = log.call_duration || log.crm_duration || "00:00:00";
+      const secs = parseDurationSecondsClient(durationStr);
+      const isConnected =
+        secs > 0 || (durationStr !== "00:00:00" && durationStr !== "0" && Boolean(durationStr.trim()));
+      if (isConnected) totalTalkSeconds += secs;
+
+      const remarkText = (log.Remark || log.feedback || "").trim();
+      const disp = (log.disposition || "").trim();
+      const subDisp = (log.sub_disposition || "").trim();
+      const hasRemark =
+        (remarkText && remarkText !== "--") ||
+        (disp && disp !== "--") ||
+        (subDisp && subDisp !== "--");
+
+      let item = map.get(key);
+      if (!item) {
+        item = {
+          id: code || name,
+          name,
+          code,
+          totalCalls: 0,
+          answeredCalls: 0,
+          unansweredCalls: 0,
+          talkTimeSeconds: 0,
+          remarksCount: 0,
+          remarkItems: [],
+        };
+        map.set(key, item);
+      }
+      if (!item.code && code) item.code = code;
+      item.totalCalls += 1;
+      if (isConnected) {
+        item.answeredCalls += 1;
+        item.talkTimeSeconds += secs;
+      } else {
+        item.unansweredCalls += 1;
+      }
+
+      if (hasRemark) {
+        item.remarksCount += 1;
+        item.remarkItems.push({
+          logId: log.log_id,
+          phone: log.dialed_phone_no || log.phone || "--",
+          customerName: log.Customer_Name || "Unknown Customer",
+          disposition: disp,
+          subDisposition: subDisp,
+          remark: remarkText,
+          duration: durationStr,
+          startTime: log.start_time || "--",
+          recordingPath: log.Recording_Path,
+          rawLog: log,
+        });
+      }
+    });
+
+    const computedList: AgentLeaderboardItem[] = Array.from(map.values())
+      .map((ag) => {
+        const connectRate =
+          ag.totalCalls > 0 ? Math.round((ag.answeredCalls / ag.totalCalls) * 100) : 0;
+        const avgDurationSeconds =
+          ag.answeredCalls > 0 ? Math.round(ag.talkTimeSeconds / ag.answeredCalls) : 0;
+        const score =
+          ag.answeredCalls * 10 + Math.round(ag.talkTimeSeconds / 60) * 2 + ag.remarksCount;
+        return {
+          rank: 0,
+          id: ag.id,
+          name: ag.name,
+          code: ag.code,
+          totalCalls: ag.totalCalls,
+          answeredCalls: ag.answeredCalls,
+          unansweredCalls: ag.unansweredCalls,
+          connectRate,
+          talkTimeSeconds: ag.talkTimeSeconds,
+          talkTimeFormatted: formatDurationHMSClient(ag.talkTimeSeconds),
+          avgDurationSeconds,
+          avgDurationFormatted: formatDurationHMSClient(avgDurationSeconds),
+          remarksCount: ag.remarksCount,
+          score,
+        };
+      })
+      .sort(
+        (a, b) =>
+          b.score - a.score ||
+          b.answeredCalls - a.answeredCalls ||
+          b.talkTimeSeconds - a.talkTimeSeconds
+      )
+      .map((ag, i) => ({ ...ag, rank: i + 1 }));
+
+    const baseLeaderboard =
+      backendLeaderboard.length > 0 ? backendLeaderboard : computedList;
+
+    const sortedLeaderboard = [...baseLeaderboard].sort((a, b) => {
+      if (rankingSortBy === "connected") {
+        return b.answeredCalls - a.answeredCalls || b.talkTimeSeconds - a.talkTimeSeconds;
+      }
+      if (rankingSortBy === "talktime") {
+        return b.talkTimeSeconds - a.talkTimeSeconds || b.answeredCalls - a.answeredCalls;
+      }
+      return b.score - a.score || b.answeredCalls - a.answeredCalls;
+    });
+
+    const highestConnected =
+      stats.highestConnectedAgent ||
+      (baseLeaderboard.length > 0
+        ? [...baseLeaderboard].sort((a, b) => b.answeredCalls - a.answeredCalls)[0]
+        : null);
+
+    const highestTalkTime =
+      stats.highestTalkTimeAgent ||
+      (baseLeaderboard.length > 0
+        ? [...baseLeaderboard].sort((a, b) => b.talkTimeSeconds - a.talkTimeSeconds)[0]
+        : null);
+
+    const topPerformer = stats.topPerformer || (baseLeaderboard.length > 0 ? baseLeaderboard[0] : null);
+
+    const agentRemarksGroups = Array.from(map.values())
+      .filter((a) => !selectedAgent || a.id === selectedAgent || a.code === selectedAgent || a.name.toLowerCase() === selectedAgent.toLowerCase())
+      .sort((a, b) => b.remarksCount - a.remarksCount || b.answeredCalls - a.answeredCalls);
+
+    const totalRemarksCount = agentRemarksGroups.reduce((sum, a) => sum + a.remarksCount, 0);
+
+    // Agent-wise Performance Sheet rows directly from Dialer (prefer backend sheet, fallback to computed leaderboard)
+    const baseSheetRows: PerformanceSheetRow[] =
+      backendPerfSheet.length > 0
+        ? backendPerfSheet
+        : computedList.map((ag, idx) => ({
+            sn: idx + 1,
+            agentName: ag.name.toUpperCase(),
+            agentId: ag.code || "--",
+            offered: ag.totalCalls,
+            connected: ag.answeredCalls,
+            missed: ag.unansweredCalls,
+            connectRate: ag.connectRate,
+            totalTalkSeconds: ag.talkTimeSeconds,
+            totalTalk: ag.talkTimeFormatted,
+            loginTime: "00:00:00",
+            logoutTime: "00:00:00",
+            loginHrsSeconds: 0,
+            loginHrs: "00:00:00",
+            idleTimeSeconds: 0,
+            idleTime: "00:00:00",
+            remarksCount: ag.remarksCount,
+            rank: ag.rank,
+            score: ag.score,
+          }));
+
+    const searchQ = perfAgentSearch.trim().toLowerCase();
+    const sortedPerfRows = [...baseSheetRows]
+      .filter((r) => {
+        if (!searchQ) return true;
+        return (
+          r.agentName.toLowerCase().includes(searchQ) ||
+          r.agentId.toLowerCase().includes(searchQ)
+        );
+      })
+      .sort((a, b) => {
+        if (rankingSortBy === "connected") {
+          return b.connected - a.connected || b.totalTalkSeconds - a.totalTalkSeconds;
+        }
+        if (rankingSortBy === "talktime") {
+          return b.totalTalkSeconds - a.totalTalkSeconds || b.connected - a.connected;
+        }
+        return (
+          b.score - a.score ||
+          b.connected - a.connected ||
+          b.totalTalkSeconds - a.totalTalkSeconds
+        );
+      })
+      .map((r, idx) => ({ ...r, sn: idx + 1 }));
+
+    return {
+      leaderboard: sortedLeaderboard,
+      highestConnected,
+      highestTalkTime,
+      topPerformer,
+      totalTalkFormatted: stats.totalTalkTimeFormatted || formatDurationHMSClient(totalTalkSeconds),
+      agentRemarksGroups,
+      totalRemarksCount,
+      filteredPerfRows: sortedPerfRows,
+    };
+  }, [logs, backendLeaderboard, backendPerfSheet, stats, rankingSortBy, selectedAgent, perfAgentSearch]);
+
   const totalPages = Math.max(1, Math.ceil(filteredLogs.length / pageSize));
   const validPage = Math.min(currentPage, totalPages);
 
@@ -286,6 +585,206 @@ export default function DialerPage() {
     navigator.clipboard.writeText(phone);
     setCopiedPhone(phone);
     setTimeout(() => setCopiedPhone(null), 2000);
+  };
+
+  const escapeHtml = (val: string | number | null | undefined): string =>
+    String(val ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+
+  const handlePrintPerformancePDF = () => {
+    const rows = performanceSummary.filteredPerfRows;
+    if (rows.length === 0) return;
+
+    const top3 = performanceSummary.leaderboard.slice(0, 3);
+    const thresholdSec = lowTalkThresholdMin * 60;
+    const totalOffered = rows.reduce((s, r) => s + r.offered, 0);
+    const totalConnected = rows.reduce((s, r) => s + r.connected, 0);
+    const totalTalkSec = rows.reduce((s, r) => s + r.totalTalkSeconds, 0);
+    const connectPct = totalOffered > 0 ? Math.round((totalConnected / totalOffered) * 100) : 0;
+
+    const rowsHtml = rows
+      .map((row) => {
+        const isLowTalk =
+          lowTalkThresholdMin > 0 && row.offered > 0 && row.totalTalkSeconds < thresholdSec;
+        const rowClass = isLowTalk ? "low-row" : "";
+        return `<tr class="${rowClass}">
+          <td class="num">${row.sn}</td>
+          <td class="num">${row.rank ? `#${row.rank}` : "--"}</td>
+          <td class="agent">${escapeHtml(row.agentName)}</td>
+          <td class="num">${escapeHtml(row.agentId)}</td>
+          <td class="num">${row.offered}</td>
+          <td class="num">${row.connected}</td>
+          <td class="num">${row.missed}</td>
+          <td class="num">${row.connectRate}%</td>
+          <td class="num">${escapeHtml(row.totalTalk)}</td>
+          <td class="num">${escapeHtml(row.loginTime)}</td>
+          <td class="num">${escapeHtml(row.logoutTime)}</td>
+          <td class="num">${escapeHtml(row.loginHrs)}</td>
+          <td class="num">${escapeHtml(row.idleTime)}</td>
+          <td class="num">${row.remarksCount}</td>
+        </tr>`;
+      })
+      .join("");
+
+    const topPerformersHtml = top3
+      .map(
+        (ag, i) =>
+          `<div class="top-chip">
+            <span class="badge">#${i + 1}</span>
+            <strong>${escapeHtml(ag.name)}</strong>
+            <span>(${ag.answeredCalls} connected • ${escapeHtml(ag.talkTimeFormatted)} talk • ${ag.remarksCount} remarks)</span>
+          </div>`
+      )
+      .join("");
+
+    const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Dialer Agent Performance Sheet (${escapeHtml(fromDate)} to ${escapeHtml(toDate)})</title>
+  <style>
+    @page { size: A4 landscape; margin: 8mm; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    body { font-family: Arial, Helvetica, sans-serif; color: #111; margin: 0; padding: 12px; font-size: 11px; }
+    .header-box { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #111; padding-bottom: 8px; margin-bottom: 10px; }
+    .header-box h1 { margin: 0; font-size: 16px; letter-spacing: 0.4px; }
+    .meta { font-size: 10px; color: #444; text-align: right; }
+    .summary-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 8px; }
+    .card { border: 1px solid #333; padding: 6px 8px; background: #f8fafc; }
+    .card .lbl { font-size: 9px; font-weight: 700; text-transform: uppercase; color: #475569; }
+    .card .val { font-size: 12px; font-weight: 800; margin-top: 2px; color: #0f172a; }
+    .top-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; padding: 6px 8px; border: 1px solid #333; background: #fffbeb; align-items: center; }
+    .top-bar .ttl { font-weight: 800; font-size: 10px; text-transform: uppercase; margin-right: 4px; }
+    .top-chip { font-size: 10px; background: #fff; border: 1px solid #d97706; padding: 2px 6px; border-radius: 4px; }
+    .top-chip .badge { font-weight: 800; color: #b45309; margin-right: 3px; }
+    table { width: 100%; border-collapse: collapse; font-size: 10.5px; }
+    th, td { border: 1px solid #111; padding: 4px 6px; text-align: center; }
+    th { background: #f4a261; color: #111; font-weight: 800; font-size: 10px; text-transform: uppercase; }
+    td.agent { text-align: left; font-weight: 700; }
+    td.num { font-variant-numeric: tabular-nums; font-weight: 600; }
+    tr.low-row td { background: #ef2315 !important; color: #ffffff !important; font-weight: 700; }
+    .legend { margin-top: 8px; font-size: 9.5px; color: #444; display: flex; justify-content: space-between; }
+  </style>
+</head>
+<body>
+  <div class="header-box">
+    <div>
+      <h1>DIALER AGENT-WISE PERFORMANCE SHEET</h1>
+      <div style="font-size:10.5px;color:#333;margin-top:2px;">Date Range: <strong>${escapeHtml(fromDate)}</strong> to <strong>${escapeHtml(toDate)}</strong> • Source: Live Dialer CDR (${rows.length} Agents)</div>
+    </div>
+    <div class="meta">
+      <div>Generated: ${escapeHtml(new Date().toLocaleString("en-IN"))}</div>
+      <div>Low Talk Highlight: ${lowTalkThresholdMin > 0 ? `< ${lowTalkThresholdMin} min` : "Off"}</div>
+    </div>
+  </div>
+
+  <div class="summary-grid">
+    <div class="card">
+      <div class="lbl">Highest Connected Calls</div>
+      <div class="val">${escapeHtml(performanceSummary.highestConnected?.name || "--")} (${performanceSummary.highestConnected?.answeredCalls || 0})</div>
+    </div>
+    <div class="card">
+      <div class="lbl">Highest Talk Time</div>
+      <div class="val">${escapeHtml(performanceSummary.highestTalkTime?.name || "--")} (${escapeHtml(performanceSummary.highestTalkTime?.talkTimeFormatted || "00:00:00")})</div>
+    </div>
+    <div class="card">
+      <div class="lbl">Top Performer (#1)</div>
+      <div class="val">${escapeHtml(performanceSummary.topPerformer?.name || "--")} (${performanceSummary.topPerformer?.remarksCount || 0} remarks)</div>
+    </div>
+    <div class="card">
+      <div class="lbl">Dialer Summary</div>
+      <div class="val">${totalOffered} Calls • ${totalConnected} Conn (${connectPct}%) • ${escapeHtml(formatDurationHMSClient(totalTalkSec))}</div>
+    </div>
+  </div>
+
+  ${topPerformersHtml ? `<div class="top-bar"><span class="ttl">Top Performers:</span>${topPerformersHtml}</div>` : ""}
+
+  <table>
+    <thead>
+      <tr>
+        <th>SN.</th>
+        <th>Rank</th>
+        <th>Agent Name</th>
+        <th>ID'S</th>
+        <th>Offered</th>
+        <th>Connected</th>
+        <th>Missed</th>
+        <th>Connect %</th>
+        <th>Total Talk</th>
+        <th>First Call</th>
+        <th>Last Call</th>
+        <th>Active Hrs</th>
+        <th>IDLE TIME</th>
+        <th>Remarks</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>
+
+  <div class="legend">
+    <span>Red highlight indicates agents with Total Talk under ${lowTalkThresholdMin} minutes.</span>
+    <span>Agent Name, ID, Call counts, Talk Time, and First/Last call window are directly from Dialer logs.</span>
+  </div>
+
+  <script>window.onload = function(){ setTimeout(function(){ window.focus(); window.print(); }, 250); };</script>
+</body>
+</html>`;
+
+    const win = window.open("", "_blank", "width=1200,height=850");
+    if (win) {
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+    } else {
+      window.print();
+    }
+  };
+
+  const handleExportPerformanceCSV = () => {
+    const rows = performanceSummary.filteredPerfRows;
+    if (rows.length === 0) return;
+    const headers = [
+      "SN",
+      "Rank",
+      "Agent Name",
+      "ID",
+      "Offered",
+      "Connected",
+      "Missed",
+      "Connect %",
+      "Total Talk",
+      "First Call",
+      "Last Call",
+      "Active Hrs",
+      "Idle Time",
+      "Remarks",
+    ];
+    const csvRows = rows.map((r) => [
+      r.sn,
+      r.rank ?? "",
+      `"${r.agentName}"`,
+      `"${r.agentId}"`,
+      r.offered,
+      r.connected,
+      r.missed,
+      `${r.connectRate}%`,
+      r.totalTalk,
+      r.loginTime,
+      r.logoutTime,
+      r.loginHrs,
+      r.idleTime,
+      r.remarksCount,
+    ]);
+    const csv = "data:text/csv;charset=utf-8," + [headers.join(","), ...csvRows.map((e) => e.join(","))].join("\n");
+    const link = document.createElement("a");
+    link.setAttribute("href", encodeURI(csv));
+    link.setAttribute("download", `dialer_agent_performance_${fromDate}_to_${toDate}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   };
 
   const handleExportCSV = () => {
@@ -386,14 +885,51 @@ export default function DialerPage() {
         </div>
 
         {/* Action Buttons */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
-            onClick={fetchCallLogs}
+            type="button"
+            onClick={() => setLiveAutoRefresh((v) => !v)}
+            className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
+              liveAutoRefresh
+                ? "bg-emerald-50 border-emerald-200 text-emerald-700 shadow-2xs"
+                : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+            }`}
+            title="Auto-sync live dialer logs every 30 seconds"
+          >
+            <Radio
+              size={14}
+              className={liveAutoRefresh ? "text-emerald-600 animate-pulse" : "text-slate-400"}
+            />
+            <span>{liveAutoRefresh ? "Live (30s)" : "Live Off"}</span>
+          </button>
+
+          {lastSyncedAt && (
+            <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 bg-slate-50 border border-slate-200/80 px-2.5 py-2 rounded-xl">
+              <Clock size={12} className="text-slate-400" />
+              {lastSyncedAt}
+            </span>
+          )}
+
+          <button
+            onClick={() => fetchCallLogs(false)}
             disabled={loading}
             className="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition active:scale-95 disabled:opacity-60 cursor-pointer"
           >
             <RotateCcw size={14} className={loading ? "animate-spin text-indigo-600" : "text-slate-500"} />
             <span>{loading ? "Syncing..." : "Refresh Logs"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveView("performance");
+              setTimeout(() => handlePrintPerformancePDF(), 150);
+            }}
+            disabled={performanceSummary.filteredPerfRows.length === 0}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shadow-xs transition active:scale-95 disabled:opacity-50 cursor-pointer"
+          >
+            <Printer size={14} />
+            <span>Performance PDF</span>
           </button>
 
           <button
@@ -419,7 +955,7 @@ export default function DialerPage() {
             </p>
           </div>
           <button
-            onClick={fetchCallLogs}
+            onClick={() => fetchCallLogs(false)}
             className="px-3 py-1 bg-white hover:bg-rose-100 border border-rose-300 text-rose-800 rounded-lg font-bold text-[11px] transition"
           >
             Retry
@@ -483,6 +1019,100 @@ export default function DialerPage() {
               {teamMembers.length > 0 ? teamMembers.length : uniqueAgents.length}
             </p>
           </div>
+        </div>
+      </div>
+
+      {/* Live Performance Highlights: Top Performer, Highest Connected & Highest Talk Time */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
+        {/* Card 1: Highest Connected Calls */}
+        <div className="bg-gradient-to-br from-emerald-50/70 to-white p-4 sm:p-5 rounded-2xl border border-emerald-200/80 shadow-xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="p-3 rounded-xl bg-emerald-600 text-white shadow-sm shrink-0">
+              <PhoneCall size={20} />
+            </div>
+            <div className="min-w-0">
+              <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider block">
+                Highest Connected Calls
+              </span>
+              <p className="text-sm font-extrabold text-slate-900 truncate mt-0.5">
+                {performanceSummary.highestConnected?.name || "No calls yet"}
+              </p>
+              <p className="text-[11px] text-slate-500 font-medium">
+                {performanceSummary.highestConnected
+                  ? `${performanceSummary.highestConnected.answeredCalls} connected (${performanceSummary.highestConnected.connectRate}% rate)`
+                  : "Waiting for call logs"}
+              </p>
+            </div>
+          </div>
+          {performanceSummary.highestConnected && (
+            <div className="text-right shrink-0">
+              <span className="text-xl font-black text-emerald-600">
+                {performanceSummary.highestConnected.answeredCalls}
+              </span>
+              <span className="block text-[10px] font-bold text-slate-400">CONNECTED</span>
+            </div>
+          )}
+        </div>
+
+        {/* Card 2: Highest Talk Time */}
+        <div className="bg-gradient-to-br from-indigo-50/70 to-white p-4 sm:p-5 rounded-2xl border border-indigo-200/80 shadow-xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="p-3 rounded-xl bg-indigo-600 text-white shadow-sm shrink-0">
+              <Timer size={20} />
+            </div>
+            <div className="min-w-0">
+              <span className="text-[10px] font-bold text-indigo-700 uppercase tracking-wider block">
+                Highest Talk Time (Team: {performanceSummary.totalTalkFormatted})
+              </span>
+              <p className="text-sm font-extrabold text-slate-900 truncate mt-0.5">
+                {performanceSummary.highestTalkTime?.name || "No talk time yet"}
+              </p>
+              <p className="text-[11px] text-slate-500 font-medium">
+                {performanceSummary.highestTalkTime
+                  ? `Avg ${performanceSummary.highestTalkTime.avgDurationFormatted} / call`
+                  : "Waiting for connected calls"}
+              </p>
+            </div>
+          </div>
+          {performanceSummary.highestTalkTime && (
+            <div className="text-right shrink-0">
+              <span className="text-base font-black font-mono text-indigo-700">
+                {performanceSummary.highestTalkTime.talkTimeFormatted}
+              </span>
+              <span className="block text-[10px] font-bold text-slate-400">TALK TIME</span>
+            </div>
+          )}
+        </div>
+
+        {/* Card 3: Top Performer #1 */}
+        <div className="bg-gradient-to-br from-amber-50/80 to-white p-4 sm:p-5 rounded-2xl border border-amber-200/80 shadow-xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="p-3 rounded-xl bg-amber-500 text-white shadow-sm shrink-0">
+              <Trophy size={20} />
+            </div>
+            <div className="min-w-0">
+              <span className="text-[10px] font-bold text-amber-700 uppercase tracking-wider block">
+                Top Performer (#1 Rank)
+              </span>
+              <p className="text-sm font-extrabold text-slate-900 truncate mt-0.5">
+                {performanceSummary.topPerformer?.name || "No ranking yet"}
+              </p>
+              <p className="text-[11px] text-slate-500 font-medium">
+                {performanceSummary.topPerformer
+                  ? `${performanceSummary.topPerformer.answeredCalls} calls • ${performanceSummary.topPerformer.talkTimeFormatted} • ${performanceSummary.topPerformer.remarksCount} remarks`
+                  : "Score = calls + talk time + remarks"}
+              </p>
+            </div>
+          </div>
+          {performanceSummary.topPerformer && (
+            <button
+              type="button"
+              onClick={() => setActiveView("ranking")}
+              className="px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 text-[11px] font-bold transition cursor-pointer shrink-0"
+            >
+              Rankings →
+            </button>
+          )}
         </div>
       </div>
 
@@ -648,7 +1278,7 @@ export default function DialerPage() {
 
           {/* Apply Filter Button */}
           <button
-            onClick={fetchCallLogs}
+            onClick={() => fetchCallLogs(false)}
             className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs shadow-indigo-100 transition active:scale-95 cursor-pointer ml-auto"
           >
             Apply
@@ -656,7 +1286,523 @@ export default function DialerPage() {
         </div>
       </div>
 
+      {/* Simplified Workspace View Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex bg-slate-200/70 p-1 rounded-xl gap-1">
+          <button
+            type="button"
+            onClick={() => setActiveView("logs")}
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+              activeView === "logs"
+                ? "bg-white text-indigo-700 shadow-xs"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <PhoneCall size={14} />
+            <span>Live Call Logs ({filteredLogs.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveView("ranking")}
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+              activeView === "ranking"
+                ? "bg-white text-amber-700 shadow-xs"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <Trophy size={14} />
+            <span>Top Performer Ranking ({performanceSummary.leaderboard.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveView("remarks")}
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+              activeView === "remarks"
+                ? "bg-white text-emerald-700 shadow-xs"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <MessageSquare size={14} />
+            <span>Agent-wise Remarks ({performanceSummary.totalRemarksCount})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveView("performance")}
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+              activeView === "performance"
+                ? "bg-white text-orange-700 shadow-xs"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <FileText size={14} />
+            <span>Performance Sheet (PDF)</span>
+          </button>
+        </div>
+
+        {selectedAgent && (
+          <button
+            type="button"
+            onClick={() => setSelectedAgent("")}
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-3 py-1.5 rounded-xl transition cursor-pointer"
+          >
+            <X size={13} />
+            Clear Agent Filter ({selectedAgent})
+          </button>
+        )}
+      </div>
+
+      {/* View 2: Top Performer Ranking Leaderboard */}
+      {activeView === "ranking" && (
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+          <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-slate-50/50">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Award size={17} className="text-amber-500" />
+                Agent Performance & Top Performer Leaderboard
+              </h2>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Ranked by connected calls, total talk time, and remarks logged (click any agent to view calls or remarks)
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-slate-400 mr-1">Sort by:</span>
+              {[
+                { key: "score", label: "Top Performer" },
+                { key: "connected", label: "Highest Connected" },
+                { key: "talktime", label: "Highest Talk Time" },
+              ].map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setRankingSortBy(opt.key as "score" | "connected" | "talktime")}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer border ${
+                    rankingSortBy === opt.key
+                      ? "bg-indigo-600 text-white border-indigo-600 shadow-2xs"
+                      : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs text-slate-700 whitespace-nowrap">
+              <thead className="bg-[#0b1b36] text-slate-200 text-[11px] font-bold uppercase tracking-wider">
+                <tr>
+                  <th className="py-3.5 px-4 text-center">Rank</th>
+                  <th className="py-3.5 px-4">Agent</th>
+                  <th className="py-3.5 px-4 text-center">Total Calls</th>
+                  <th className="py-3.5 px-4 text-center">Connected</th>
+                  <th className="py-3.5 px-4 text-center">Unanswered</th>
+                  <th className="py-3.5 px-4 text-center">Connect Rate</th>
+                  <th className="py-3.5 px-4 text-center">Total Talk Time</th>
+                  <th className="py-3.5 px-4 text-center">Avg Duration</th>
+                  <th className="py-3.5 px-4 text-center">Remarks</th>
+                  <th className="py-3.5 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 font-medium">
+                {performanceSummary.leaderboard.length === 0 ? (
+                  <tr>
+                    <td colSpan={10} className="p-12 text-center text-slate-400">
+                      No agent performance data available for the selected filters.
+                    </td>
+                  </tr>
+                ) : (
+                  performanceSummary.leaderboard.map((ag, idx) => {
+                    const displayRank = idx + 1;
+                    const badgeColor =
+                      displayRank === 1
+                        ? "bg-amber-100 text-amber-800 border-amber-300"
+                        : displayRank === 2
+                        ? "bg-slate-200 text-slate-800 border-slate-300"
+                        : displayRank === 3
+                        ? "bg-orange-100 text-orange-800 border-orange-300"
+                        : "bg-slate-50 text-slate-500 border-slate-200";
+                    return (
+                      <tr key={ag.id || ag.name} className="hover:bg-slate-50/80 transition">
+                        <td className="py-3 px-4 text-center">
+                          <span className={`inline-flex items-center justify-center w-7 h-7 rounded-full border font-extrabold text-xs ${badgeColor}`}>
+                            #{displayRank}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="font-bold text-slate-900">{ag.name}</div>
+                          {ag.code && (
+                            <div className="text-[10px] font-mono text-slate-400">Ext: {ag.code}</div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-center font-bold text-slate-800">{ag.totalCalls}</td>
+                        <td className="py-3 px-4 text-center">
+                          <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-extrabold">
+                            {ag.answeredCalls}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-center text-rose-600 font-semibold">{ag.unansweredCalls}</td>
+                        <td className="py-3 px-4 text-center">
+                          <div className="inline-flex items-center gap-1.5">
+                            <div className="w-14 h-2 bg-slate-100 rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-emerald-500 rounded-full"
+                                style={{ width: `${Math.min(100, ag.connectRate)}%` }}
+                              />
+                            </div>
+                            <span className="font-bold text-slate-700">{ag.connectRate}%</span>
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-center font-mono font-bold text-indigo-700">
+                          {ag.talkTimeFormatted}
+                        </td>
+                        <td className="py-3 px-4 text-center font-mono text-slate-500">
+                          {ag.avgDurationFormatted}
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 font-bold">
+                            {ag.remarksCount}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right space-x-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedAgent(ag.code || ag.name);
+                              setActiveView("remarks");
+                              setExpandedRemarkAgent(ag.name);
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-bold transition cursor-pointer"
+                          >
+                            Remarks
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedAgent(ag.code || ag.name);
+                              setActiveView("logs");
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-bold transition cursor-pointer"
+                          >
+                            Calls
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* View 3: Agent-wise Remarks */}
+      {activeView === "remarks" && (
+        <div className="space-y-3">
+          {performanceSummary.agentRemarksGroups.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-400 text-xs">
+              No agents or remarks found for the selected filters.
+            </div>
+          ) : (
+            performanceSummary.agentRemarksGroups.map((ag) => {
+              const isOpen =
+                expandedRemarkAgent === ag.name ||
+                (performanceSummary.agentRemarksGroups.length === 1 && expandedRemarkAgent === null);
+              return (
+                <div
+                  key={ag.id || ag.name}
+                  className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setExpandedRemarkAgent(isOpen ? "__none__" : ag.name)}
+                    className="w-full px-5 py-4 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50/70 transition text-left cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="h-9 w-9 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-100 flex items-center justify-center font-extrabold text-xs">
+                        {ag.name.slice(0, 2).toUpperCase()}
+                      </div>
+                      <div>
+                        <div className="font-bold text-slate-900 text-sm flex items-center gap-2">
+                          <span>{ag.name}</span>
+                          {ag.code && (
+                            <span className="text-[11px] font-mono text-slate-400">Ext: {ag.code}</span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500 font-medium mt-0.5">
+                          {ag.totalCalls} calls • {ag.answeredCalls} connected • Talk Time:{" "}
+                          <strong className="font-mono text-indigo-700">
+                            {formatDurationHMSClient(ag.talkTimeSeconds)}
+                          </strong>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold">
+                        {ag.remarksCount} remarks
+                      </span>
+                      <ChevronRight
+                        size={16}
+                        className={`text-slate-400 transition-transform ${isOpen ? "rotate-90" : ""}`}
+                      />
+                    </div>
+                  </button>
+
+                  {isOpen && (
+                    <div className="border-t border-slate-100 bg-slate-50/40 p-4">
+                      {ag.remarkItems.length === 0 ? (
+                        <p className="text-xs text-slate-400 italic text-center py-3">
+                          Is agent ke kisi call par remark/disposition fill nahi hua hai.
+                        </p>
+                      ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          {ag.remarkItems.slice(0, 50).map((item, rIdx) => (
+                            <div
+                              key={item.logId || rIdx}
+                              className="bg-white rounded-xl border border-slate-200/80 p-3.5 shadow-2xs space-y-2"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div>
+                                  <div className="font-bold text-slate-900 text-xs">{item.customerName}</div>
+                                  <div className="text-[11px] font-mono text-slate-500 flex items-center gap-2 mt-0.5">
+                                    <span>{item.phone}</span>
+                                    <span>•</span>
+                                    <span>{item.duration}</span>
+                                    <span>•</span>
+                                    <span>{item.startTime}</span>
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {item.recordingPath && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handlePlayAudio(item.rawLog)}
+                                      className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 cursor-pointer"
+                                      title="Play Recording"
+                                    >
+                                      <Play size={11} className="fill-emerald-700" />
+                                    </button>
+                                  )}
+                                  {item.disposition && (
+                                    <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
+                                      {item.disposition}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              {(item.subDisposition || item.remark) && (
+                                <div className="text-xs text-slate-700 bg-slate-50 rounded-lg px-3 py-2 border border-slate-100">
+                                  {item.subDisposition && (
+                                    <span className="font-semibold text-slate-500 mr-1.5">
+                                      [{item.subDisposition}]
+                                    </span>
+                                  )}
+                                  {item.remark || "Disposition logged without text note."}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {/* View 4: Agent-wise Performance Sheet & PDF Export */}
+      {activeView === "performance" && (
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden space-y-4 p-4 sm:p-5">
+          {/* Controls Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <FileText size={17} className="text-orange-600" />
+                Dialer Agent-Wise Performance Sheet ({fromDate} to {toDate})
+              </h2>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Agent-wise live report directly from Dialer logs with Top Performers, Talk Time & PDF export
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search size={13} className="absolute left-2.5 top-2.5 text-slate-400" />
+                <input
+                  type="text"
+                  placeholder="Search agent or ID..."
+                  value={perfAgentSearch}
+                  onChange={(e) => setPerfAgentSearch(e.target.value)}
+                  className="rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs font-medium text-slate-800 focus:bg-white focus:border-indigo-500 focus:outline-none w-44"
+                />
+              </div>
+
+              <select
+                value={rankingSortBy}
+                onChange={(e) =>
+                  setRankingSortBy(e.target.value as "score" | "connected" | "talktime")
+                }
+                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 focus:border-indigo-500 focus:outline-none cursor-pointer"
+              >
+                <option value="score">Sort: Top Performer</option>
+                <option value="connected">Sort: Highest Connected</option>
+                <option value="talktime">Sort: Highest Talk Time</option>
+              </select>
+
+              <select
+                value={lowTalkThresholdMin}
+                onChange={(e) => setLowTalkThresholdMin(Number(e.target.value))}
+                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 focus:border-indigo-500 focus:outline-none cursor-pointer"
+                title="Highlight active callers below this talk time in red"
+              >
+                <option value={70}>Red Flag: &lt; 70 min</option>
+                <option value={60}>Red Flag: &lt; 60 min</option>
+                <option value={90}>Red Flag: &lt; 90 min</option>
+                <option value={30}>Red Flag: &lt; 30 min</option>
+                <option value={0}>Red Flag: Off</option>
+              </select>
+
+              <button
+                type="button"
+                onClick={handleExportPerformanceCSV}
+                disabled={performanceSummary.filteredPerfRows.length === 0}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition cursor-pointer disabled:opacity-50"
+              >
+                <Download size={14} />
+                <span>CSV</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handlePrintPerformancePDF}
+                disabled={performanceSummary.filteredPerfRows.length === 0}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs transition active:scale-95 cursor-pointer disabled:opacity-50"
+              >
+                <Printer size={14} />
+                <span>Download / Print PDF</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Top 3 Performers Strip Inside Report */}
+          {performanceSummary.leaderboard.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl bg-amber-50/80 border border-amber-200 px-3.5 py-2.5 text-xs">
+              <span className="font-extrabold text-amber-900 uppercase tracking-wide text-[11px] flex items-center gap-1.5">
+                <Trophy size={14} className="text-amber-600" />
+                Top Performers:
+              </span>
+              {performanceSummary.leaderboard.slice(0, 3).map((ag, idx) => (
+                <span
+                  key={ag.id || ag.name}
+                  className="inline-flex items-center gap-1.5 bg-white border border-amber-200 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-800"
+                >
+                  <strong className="text-amber-700">#{idx + 1}</strong>
+                  <span>{ag.name}</span>
+                  <span className="text-slate-500">
+                    ({ag.answeredCalls} conn • {ag.talkTimeFormatted} • {ag.remarksCount} rem)
+                  </span>
+                </span>
+              ))}
+            </div>
+          )}
+
+          {/* Classic Agent-Wise Performance Sheet Table */}
+          <div className="overflow-x-auto border border-slate-900">
+            <table className="w-full border-collapse text-xs text-center">
+              <thead>
+                <tr className="bg-[#f4a261] text-slate-950 font-extrabold text-[11px] uppercase">
+                  <th className="border border-slate-900 py-2 px-2.5">SN.</th>
+                  <th className="border border-slate-900 py-2 px-2.5">Rank</th>
+                  <th className="border border-slate-900 py-2 px-3 text-left">Agent Name</th>
+                  <th className="border border-slate-900 py-2 px-2.5">ID&apos;S</th>
+                  <th className="border border-slate-900 py-2 px-2.5">Offered</th>
+                  <th className="border border-slate-900 py-2 px-2.5">Connected</th>
+                  <th className="border border-slate-900 py-2 px-2.5">Missed</th>
+                  <th className="border border-slate-900 py-2 px-2.5">Connect %</th>
+                  <th className="border border-slate-900 py-2 px-3">Total Talk</th>
+                  <th className="border border-slate-900 py-2 px-3">First Call</th>
+                  <th className="border border-slate-900 py-2 px-3">Last Call</th>
+                  <th className="border border-slate-900 py-2 px-3">Active Hrs</th>
+                  <th className="border border-slate-900 py-2 px-3">IDLE TIME</th>
+                  <th className="border border-slate-900 py-2 px-2.5">Remarks</th>
+                </tr>
+              </thead>
+              <tbody>
+                {performanceSummary.filteredPerfRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={14} className="p-10 text-slate-400">
+                      No dialer agent performance rows found.
+                    </td>
+                  </tr>
+                ) : (
+                  performanceSummary.filteredPerfRows.map((row) => {
+                    const isLowTalk =
+                      lowTalkThresholdMin > 0 &&
+                      row.offered > 0 &&
+                      row.totalTalkSeconds < lowTalkThresholdMin * 60;
+                    const cellBg = isLowTalk
+                      ? "bg-[#ef2315] text-white font-bold"
+                      : "bg-white text-slate-900";
+                    return (
+                      <tr key={`${row.agentName}-${row.agentId}-${row.sn}`}>
+                        <td className={`border border-slate-900 py-1.5 px-2 font-mono ${cellBg}`}>
+                          {row.sn}
+                        </td>
+                        <td className={`border border-slate-900 py-1.5 px-2 font-mono font-bold ${cellBg}`}>
+                          {row.rank ? `#${row.rank}` : "--"}
+                        </td>
+                        <td className={`border border-slate-900 py-1.5 px-3 text-left font-bold ${cellBg}`}>
+                          {row.agentName}
+                        </td>
+                        <td className={`border border-slate-900 py-1.5 px-2 font-mono ${cellBg}`}>
+                          {row.agentId}
+                        </td>
+                        <td className={`border border-slate-900 py-1.5 px-2 font-mono ${cellBg}`}>
+                          {row.offered}
+                        </td>
+                        <td className={`border border-slate-900 py-1.5 px-2 font-mono ${cellBg}`}>
+                          {row.connected}
+                        </td>
+                        <td className={`border border-slate-900 py-1.5 px-2 font-mono ${cellBg}`}>
+                          {row.missed}
+                        </td>
+                        <td className={`border border-slate-900 py-1.5 px-2 font-mono ${cellBg}`}>
+                          {row.connectRate}%
+                        </td>
+                        <td className={`border border-slate-900 py-1.5 px-3 font-mono ${cellBg}`}>
+                          {row.totalTalk}
+                        </td>
+                        <td className={`border border-slate-900 py-1.5 px-3 font-mono ${cellBg}`}>
+                          {row.loginTime}
+                        </td>
+                        <td className={`border border-slate-900 py-1.5 px-3 font-mono ${cellBg}`}>
+                          {row.logoutTime}
+                        </td>
+                        <td className={`border border-slate-900 py-1.5 px-3 font-mono ${cellBg}`}>
+                          {row.loginHrs}
+                        </td>
+                        <td className={`border border-slate-900 py-1.5 px-3 font-mono ${cellBg}`}>
+                          {row.idleTime}
+                        </td>
+                        <td className={`border border-slate-900 py-1.5 px-2 font-mono ${cellBg}`}>
+                          {row.remarksCount}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* Main Table Matching Dialer Portal Columns */}
+      {activeView === "logs" && (
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
         <div className="overflow-x-auto max-w-full">
           <table className="w-full text-left text-xs text-slate-700 whitespace-nowrap">
@@ -1053,6 +2199,7 @@ export default function DialerPage() {
           )}
         </div>
       </div>
+      )}
 
       {/* Floating Sticky Bottom Audio Player */}
       {activeAudioLog && activeAudioLog.Recording_Path && (
