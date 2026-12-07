@@ -15,18 +15,17 @@ import {
   MenuItem,
   TextField,
   Chip,
+  CircularProgress,
 } from "@mui/material";
 import { X, Filter, RotateCcw, Check } from "lucide-react";
-import {
-  LeadPriority,
-  LeadSource,
-  LeadStatus,
-} from "@/types/lead";
+import type { LeadFilterOptions } from "@/hooks/useLeads";
 
 export interface LeadFiltersProps {
   open: boolean;
   onClose: () => void;
   filters?: any;
+  filterOptions?: LeadFilterOptions | null;
+  loadingOptions?: boolean;
   onChange?: (field: string, value: any) => void;
   updateFilter?: (field: string, value: any) => void;
   onApply?: () => void;
@@ -35,25 +34,58 @@ export interface LeadFiltersProps {
   resetFilters?: () => void;
 }
 
+const FILTER_KEYS = [
+  "leadSource",
+  "omsLeadType",
+  "omsTicketStatus",
+  "omsProvider",
+  "loanType",
+  "city",
+  "omsAppliedByName",
+  "assignedTo",
+  "status",
+  "minAmount",
+  "maxAmount",
+  "fromDate",
+  "toDate",
+];
+
 export default function LeadFilters(props: LeadFiltersProps) {
-  const { open, onClose } = props;
-  const filters = props.filters || {};
+  const { open, onClose, filterOptions, loadingOptions = false } = props;
+  const filters = React.useMemo(() => props.filters || {}, [props.filters]);
   const handleChange = props.onChange || props.updateFilter || (() => {});
   const handleReset = props.onReset || props.resetFilters || (() => {});
   const handleApply = props.onApply || (() => {});
 
   const activeCount = React.useMemo(() => {
-    let count = 0;
-    if (filters.status) count++;
-    if (filters.priority) count++;
-    if (filters.leadSource) count++;
-    if (filters.city) count++;
-    if (filters.loanType) count++;
-    if (filters.assignedTo) count++;
-    if (filters.fromDate) count++;
-    if (filters.toDate) count++;
-    return count;
+    return FILTER_KEYS.reduce(
+      (acc, k) => (filters[k] !== undefined && filters[k] !== "" ? acc + 1 : acc),
+      0
+    );
   }, [filters]);
+
+  const leadSources = filterOptions?.leadSources || [];
+  const omsLeadTypes = filterOptions?.omsLeadTypes || [];
+  const omsTicketStatuses = filterOptions?.omsTicketStatuses || [];
+  const omsProviders = filterOptions?.omsProviders || [];
+  const loanTypes = filterOptions?.loanTypes || [];
+  const cities = filterOptions?.cities || [];
+  const appliedByNames = filterOptions?.appliedByNames || [];
+  const assignedUsers = filterOptions?.assignedUsers || [];
+  const statuses = filterOptions?.statuses || [];
+  const showAmountRange = filterOptions?.hasAmountRange ?? true;
+  const dbDateRange = filterOptions?.dateRange;
+
+  const formatReadableDate = (ymd?: string | null) => {
+    if (!ymd) return "";
+    const parsed = new Date(`${ymd}T00:00:00+05:30`);
+    if (Number.isNaN(parsed.getTime())) return ymd;
+    return parsed.toLocaleDateString("en-IN", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    });
+  };
 
   return (
     <Drawer
@@ -164,95 +196,252 @@ export default function LeadFilters(props: LeadFiltersProps) {
           },
         }}
       >
-        {/* Status */}
-        <FormControl fullWidth size="small">
-          <InputLabel id="lead-filter-status-label">Lead Status</InputLabel>
-          <Select
-            labelId="lead-filter-status-label"
-            value={filters.status || ""}
-            label="Lead Status"
-            onChange={(e) => handleChange("status", e.target.value)}
-          >
-            <MenuItem value="">
-              <em>All Statuses</em>
-            </MenuItem>
-            {Object.values(LeadStatus).map((status) => (
-              <MenuItem key={status} value={status}>
-                {status.replace(/_/g, " ")}
+        {loadingOptions && (
+          <Stack direction="row" spacing={1} sx={{ alignItems: "center", color: "#64748b", py: 0.5 }}>
+            <CircularProgress size={16} />
+            <Typography variant="caption">Loading actual lead fields...</Typography>
+          </Stack>
+        )}
+
+        {/* Source (leadSource) */}
+        {leadSources.length > 0 && (
+          <FormControl fullWidth size="small">
+            <InputLabel id="lead-filter-source-label">Source</InputLabel>
+            <Select
+              labelId="lead-filter-source-label"
+              value={filters.leadSource || ""}
+              label="Source"
+              onChange={(e) => handleChange("leadSource", e.target.value)}
+            >
+              <MenuItem value="">
+                <em>All Sources</em>
               </MenuItem>
-            ))}
-          </Select>
-        </FormControl>
+              {leadSources.map((item) => (
+                <MenuItem key={item} value={item}>
+                  {item}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        )}
 
-        {/* Priority */}
-        <FormControl fullWidth size="small">
-          <InputLabel id="lead-filter-priority-label">Priority</InputLabel>
-          <Select
-            labelId="lead-filter-priority-label"
-            value={filters.priority || ""}
-            label="Priority"
-            onChange={(e) => handleChange("priority", e.target.value)}
-          >
-            <MenuItem value="">
-              <em>All Priorities</em>
-            </MenuItem>
-            {Object.values(LeadPriority).map((item) => (
-              <MenuItem key={item} value={item}>
-                {item}
+        {/* Lead Type (omsLeadType) */}
+        {omsLeadTypes.length > 0 && (
+          <FormControl fullWidth size="small">
+            <InputLabel id="lead-filter-leadtype-label">Lead Type</InputLabel>
+            <Select
+              labelId="lead-filter-leadtype-label"
+              value={filters.omsLeadType || ""}
+              label="Lead Type"
+              onChange={(e) => handleChange("omsLeadType", e.target.value)}
+            >
+              <MenuItem value="">
+                <em>All Lead Types</em>
               </MenuItem>
-            ))}
-          </Select>
-        </FormControl>
+              {omsLeadTypes.map((item) => (
+                <MenuItem key={item} value={item}>
+                  {item}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        )}
 
-        {/* Lead Source */}
-        <FormControl fullWidth size="small">
-          <InputLabel id="lead-filter-source-label">Lead Source</InputLabel>
-          <Select
-            labelId="lead-filter-source-label"
-            value={filters.leadSource || ""}
-            label="Lead Source"
-            onChange={(e) => handleChange("leadSource", e.target.value)}
-          >
-            <MenuItem value="">
-              <em>All Sources</em>
-            </MenuItem>
-            {Object.values(LeadSource).map((item) => (
-              <MenuItem key={item} value={item}>
-                {item}
+        {/* Ticket Status (omsTicketStatus) */}
+        {omsTicketStatuses.length > 0 && (
+          <FormControl fullWidth size="small">
+            <InputLabel id="lead-filter-ticketstatus-label">Ticket Status</InputLabel>
+            <Select
+              labelId="lead-filter-ticketstatus-label"
+              value={filters.omsTicketStatus || ""}
+              label="Ticket Status"
+              onChange={(e) => handleChange("omsTicketStatus", e.target.value)}
+            >
+              <MenuItem value="">
+                <em>All Ticket Statuses</em>
               </MenuItem>
-            ))}
-          </Select>
-        </FormControl>
+              {omsTicketStatuses.map((item) => (
+                <MenuItem key={item} value={item}>
+                  {item}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        )}
 
-        {/* City */}
-        <TextField
-          size="small"
-          label="City"
-          placeholder="e.g. Mumbai, Pune"
-          value={filters.city || ""}
-          onChange={(e) => handleChange("city", e.target.value)}
-          fullWidth
-        />
+        {/* Provider (omsProvider) */}
+        {omsProviders.length > 0 && (
+          <FormControl fullWidth size="small">
+            <InputLabel id="lead-filter-provider-label">Provider</InputLabel>
+            <Select
+              labelId="lead-filter-provider-label"
+              value={filters.omsProvider || ""}
+              label="Provider"
+              onChange={(e) => handleChange("omsProvider", e.target.value)}
+            >
+              <MenuItem value="">
+                <em>All Providers</em>
+              </MenuItem>
+              {omsProviders.map((item) => (
+                <MenuItem key={item} value={item}>
+                  {item}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        )}
 
-        {/* Loan Type */}
-        <TextField
-          size="small"
-          label="Loan Type"
-          placeholder="e.g. Personal Loan, Home Loan"
-          value={filters.loanType || ""}
-          onChange={(e) => handleChange("loanType", e.target.value)}
-          fullWidth
-        />
+        {/* Loan Type (loanType) */}
+        {loanTypes.length > 0 && (
+          <FormControl fullWidth size="small">
+            <InputLabel id="lead-filter-loantype-label">Loan Type</InputLabel>
+            <Select
+              labelId="lead-filter-loantype-label"
+              value={filters.loanType || ""}
+              label="Loan Type"
+              onChange={(e) => handleChange("loanType", e.target.value)}
+            >
+              <MenuItem value="">
+                <em>All Loan Types</em>
+              </MenuItem>
+              {loanTypes.map((item) => (
+                <MenuItem key={item} value={item}>
+                  {item}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        )}
 
-        {/* Assigned User */}
-        <TextField
-          size="small"
-          label="Assigned User ID / Name"
-          placeholder="Filter by agent or user"
-          value={filters.assignedTo || ""}
-          onChange={(e) => handleChange("assignedTo", e.target.value)}
-          fullWidth
-        />
+        {/* City (city) */}
+        {cities.length > 0 && (
+          <FormControl fullWidth size="small">
+            <InputLabel id="lead-filter-city-label">City</InputLabel>
+            <Select
+              labelId="lead-filter-city-label"
+              value={filters.city || ""}
+              label="City"
+              onChange={(e) => handleChange("city", e.target.value)}
+            >
+              <MenuItem value="">
+                <em>All Cities</em>
+              </MenuItem>
+              {cities.map((item) => (
+                <MenuItem key={item} value={item}>
+                  {item}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        )}
+
+        {/* Applied By / Agent (omsAppliedByName) */}
+        {appliedByNames.length > 0 && (
+          <FormControl fullWidth size="small">
+            <InputLabel id="lead-filter-appliedby-label">Agent / Applied By</InputLabel>
+            <Select
+              labelId="lead-filter-appliedby-label"
+              value={filters.omsAppliedByName || ""}
+              label="Agent / Applied By"
+              onChange={(e) => handleChange("omsAppliedByName", e.target.value)}
+            >
+              <MenuItem value="">
+                <em>All Agents</em>
+              </MenuItem>
+              {appliedByNames.map((item) => (
+                <MenuItem key={item} value={item}>
+                  {item}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        )}
+
+        {/* Assigned User (assignedTo) */}
+        {assignedUsers.length > 0 && (
+          <FormControl fullWidth size="small">
+            <InputLabel id="lead-filter-assigned-label">Assigned To</InputLabel>
+            <Select
+              labelId="lead-filter-assigned-label"
+              value={filters.assignedTo || ""}
+              label="Assigned To"
+              onChange={(e) => handleChange("assignedTo", e.target.value)}
+            >
+              <MenuItem value="">
+                <em>All Assigned Users</em>
+              </MenuItem>
+              {assignedUsers.map((u) => (
+                <MenuItem key={u._id} value={u._id}>
+                  {u.name}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        )}
+
+        {/* CRM Lead Status (status) */}
+        {statuses.length > 0 && (
+          <FormControl fullWidth size="small">
+            <InputLabel id="lead-filter-status-label">CRM Status</InputLabel>
+            <Select
+              labelId="lead-filter-status-label"
+              value={statuses.includes(filters.status) ? filters.status : ""}
+              label="CRM Status"
+              onChange={(e) => handleChange("status", e.target.value)}
+            >
+              <MenuItem value="">
+                <em>All CRM Statuses</em>
+              </MenuItem>
+              {statuses.map((st) => (
+                <MenuItem key={st} value={st}>
+                  {st.replace(/_/g, " ")}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        )}
+
+        {/* Loan Amount Range */}
+        {showAmountRange && (
+          <>
+            <Divider sx={{ my: 0.5 }}>
+              <Typography
+                variant="caption"
+                sx={{
+                  color: "#94a3b8",
+                  px: 1,
+                  textTransform: "uppercase",
+                  fontWeight: 700,
+                  fontSize: "0.65rem",
+                  letterSpacing: "0.05em",
+                }}
+              >
+                Loan Amount (₹)
+              </Typography>
+            </Divider>
+
+            <Stack direction="row" spacing={1.5}>
+              <TextField
+                size="small"
+                type="number"
+                label="Min Amount"
+                placeholder="e.g. 500000"
+                value={filters.minAmount || ""}
+                onChange={(e) => handleChange("minAmount", e.target.value)}
+                fullWidth
+              />
+              <TextField
+                size="small"
+                type="number"
+                label="Max Amount"
+                placeholder="e.g. 5000000"
+                value={filters.maxAmount || ""}
+                onChange={(e) => handleChange("maxAmount", e.target.value)}
+                fullWidth
+              />
+            </Stack>
+          </>
+        )}
 
         <Divider sx={{ my: 0.5 }}>
           <Typography variant="caption" sx={{ color: "#94a3b8", px: 1, textTransform: "uppercase", fontWeight: 700, fontSize: "0.65rem", letterSpacing: "0.05em" }}>
@@ -290,6 +479,16 @@ export default function LeadFilters(props: LeadFiltersProps) {
             fullWidth
           />
         </Stack>
+
+        {dbDateRange?.minDate && dbDateRange?.maxDate && (
+          <Typography
+            variant="caption"
+            sx={{ color: "#64748b", fontSize: "0.72rem", mt: -0.5 }}
+          >
+            Available leads data: {formatReadableDate(dbDateRange.minDate)} –{" "}
+            {formatReadableDate(dbDateRange.maxDate)}
+          </Typography>
+        )}
       </Box>
 
       {/* Footer */}

@@ -148,6 +148,17 @@ export default function LeadJourneyDialog({ open, onClose, leadId, initialLead }
   const provider = liveOmsData?.provider || lead?.omsProvider || 'N/A';
   const leadType = liveOmsData?.leadType || lead?.omsLeadType || 'N/A';
   const ticketStatus = liveOmsData?.ticketStatus || lead?.omsTicketStatus || lead?.status || 'Unknown';
+  const rawCreatedAt = liveOmsData?.created_at || liveOmsData?.createdAt || lead?.createdAt;
+  const formattedCreatedAt = rawCreatedAt
+    ? new Date(rawCreatedAt).toLocaleString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      })
+    : 'N/A';
 
   const isDoctor = ((lead?.loanType || '').toLowerCase().includes('doctor') ||
     (lead?.fullName || '').toLowerCase().startsWith('dr') ||
@@ -202,7 +213,12 @@ export default function LeadJourneyDialog({ open, onClose, leadId, initialLead }
               </span>
             </div>
             <p className="text-xs text-slate-500 font-medium mt-0.5">
-              Live verified chronological history & event audit trail
+              Live verified chronological history &amp; event audit trail
+              {formattedCreatedAt !== 'N/A' && (
+                <span className="ml-2 text-slate-600 font-semibold">
+                  • Created: {formattedCreatedAt}
+                </span>
+              )}
             </p>
           </div>
         </div>
@@ -307,6 +323,14 @@ export default function LeadJourneyDialog({ open, onClose, leadId, initialLead }
                   <div className="text-[10px] font-black text-slate-400 uppercase tracking-wider mb-0.5">Ticket Status</div>
                   <div className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-extrabold uppercase tracking-wide bg-indigo-50 text-indigo-700 border border-indigo-200/60">
                     {ticketStatus}
+                  </div>
+                </div>
+
+                <div className="bg-slate-50 border border-slate-200/80 px-3.5 py-1.5 rounded-xl">
+                  <div className="text-[10px] font-black text-slate-400 uppercase tracking-wider mb-0.5">Ticket Created</div>
+                  <div className="inline-flex items-center gap-1 text-xs font-bold text-slate-700">
+                    <Clock size={12} className="text-slate-400 shrink-0" />
+                    <span>{formattedCreatedAt}</span>
                   </div>
                 </div>
 

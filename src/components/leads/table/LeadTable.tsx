@@ -247,24 +247,41 @@ export default function LeadTable({
                     </td>
 
                     <td className="px-6 py-4">
-                      <button 
-                        type="button"
-                        onClick={() => onViewJourney?.(row)}
-                        className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-blue-50/70 hover:bg-blue-100/90 text-blue-700 border border-blue-200/60 shadow-2xs hover:shadow-xs transition-all cursor-pointer group/btn"
-                        title="View Full OMS Journey & Activity Trail"
-                      >
-                        <div className="h-7 w-7 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-2xs group-hover/btn:scale-105 transition-transform">
-                          {isDoctorView ? <User size={13} strokeWidth={2.5} /> : <Activity size={13} strokeWidth={2.5} />}
-                        </div>
-                        <div className="flex flex-col items-start text-left">
-                          <span className="text-xs font-bold leading-tight group-hover/btn:text-blue-800">
-                            {isDoctorView ? "Basic Details" : `${row.touchpointsCount || 0} Actions`}
+                      <div className="flex flex-col items-start gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onViewJourney?.(row)}
+                          className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-blue-50/70 hover:bg-blue-100/90 text-blue-700 border border-blue-200/60 shadow-2xs hover:shadow-xs transition-all cursor-pointer group/btn"
+                          title="View Full OMS Journey & Activity Trail"
+                        >
+                          <div className="h-7 w-7 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-2xs group-hover/btn:scale-105 transition-transform">
+                            {isDoctorView ? <User size={13} strokeWidth={2.5} /> : <Activity size={13} strokeWidth={2.5} />}
+                          </div>
+                          <div className="flex flex-col items-start text-left">
+                            <span className="text-xs font-bold leading-tight group-hover/btn:text-blue-800">
+                              {isDoctorView ? "Basic Details" : `${row.touchpointsCount || 0} Actions`}
+                            </span>
+                            <span className="text-[10px] font-semibold text-blue-500/80 leading-tight">
+                              {isDoctorView ? "View Info" : "View Journey"}
+                            </span>
+                          </div>
+                        </button>
+                        {row.createdAt && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 pl-0.5">
+                            <Calendar size={11} className="text-slate-400 shrink-0" />
+                            <span>
+                              {new Date(row.createdAt).toLocaleString("en-IN", {
+                                day: "2-digit",
+                                month: "short",
+                                year: "numeric",
+                                hour: "2-digit",
+                                minute: "2-digit",
+                                hour12: true,
+                              })}
+                            </span>
                           </span>
-                          <span className="text-[10px] font-semibold text-blue-500/80 leading-tight">
-                            {isDoctorView ? "View Info" : "View Journey"}
-                          </span>
-                        </div>
-                      </button>
+                        )}
+                      </div>
                     </td>
 
                     <td className="px-6 py-4 text-center">

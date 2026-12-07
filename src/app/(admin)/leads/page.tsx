@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
-import { Box, Stack, Tabs, Tab } from "@mui/material";
+import { Box, Stack, Chip, Typography, Button } from "@mui/material";
 
 import PageBreadcrumb from "@/components/common/PageBreadCrumb";
 
@@ -19,7 +19,7 @@ import LeadJourneyDialog from "@/components/leads/dialogs/LeadJourneyDialog";
 import AssignLeadDialog from "@/components/leads/dialogs/AssignLeadDialog";
 import ChangeStatusDialog from "@/components/leads/dialogs/ChangeStatusDialog";
 
-import useLeads from "@/hooks/useLeads";
+import useLeads, { LeadFilterOptions } from "@/hooks/useLeads";
 import useLeadFilters from "@/hooks/useLeadFilters";
 import useBulkUpload from "@/hooks/useBulkUpload";
 import api from "@/lib/axios";
@@ -47,21 +47,29 @@ export default function LeadsPage() {
     totalPages,
     total,
     search,
+    filters: appliedLeadsFilters,
     changeSearch,
     changeLimit,
     setSearch,
     setPage,
     refresh,
     getDashboardStats,
+    getFilterOptions,
     deleteLead,
     applyFilters,
+    resetFilters,
   } = useLeads();
 
   const [stats, setStats] = useState<any>(null);
+  const [filterOptions, setFilterOptions] = useState<LeadFilterOptions | null>(null);
+  const [loadingOptions, setLoadingOptions] = useState(false);
   const [tabValue, setTabValue] = useState("all");
 
   useEffect(() => {
-    getDashboardStats().then(data => setStats(data));
+    setLoadingOptions(true);
+    getFilterOptions()
+      .then((opts) => setFilterOptions(opts))
+      .finally(() => setLoadingOptions(false));
 
     // Check if we navigated here with a status filter from the Dashboard
     const params = new URLSearchParams(window.location.search);
@@ -72,7 +80,65 @@ export default function LeadsPage() {
     }
   }, []);
 
+  // Dynamically refresh top KPI card counts whenever search or filters change
+  useEffect(() => {
+    getDashboardStats({
+      ...appliedLeadsFilters,
+      ...(search ? { search } : {}),
+    }).then((data) => {
+      if (data) setStats(data);
+    });
+  }, [appliedLeadsFilters, search, getDashboardStats]);
+
   const filters = useLeadFilters();
+
+  const FILTER_LABELS: Record<string, string> = {
+    status: "Status",
+    omsTicketStatus: "Ticket Status",
+    leadSource: "Lead Source",
+    omsLeadType: "Lead Type",
+    omsProvider: "Bank / NBFC",
+    loanType: "Loan Type",
+    city: "City",
+    omsAppliedByName: "Applied By",
+    assignedTo: "Assigned To",
+    minAmount: "Min ₹",
+    maxAmount: "Max ₹",
+    fromDate: "From",
+    toDate: "To",
+  };
+
+  const activeAppliedEntries = Object.entries(appliedLeadsFilters || {}).filter(
+    ([k, v]) => k !== "search" && v !== undefined && v !== "" && v !== null
+  );
+
+  const activeFilterCount = activeAppliedEntries.length;
+
+  const formatAppliedValue = (key: string, val: unknown) => {
+    const str = String(val);
+    if (key === "assignedTo" && filterOptions?.assignedUsers) {
+      const user = filterOptions.assignedUsers.find((u) => u._id === str);
+      if (user) return user.name;
+    }
+    if ((key === "fromDate" || key === "toDate") && /^\d{4}-\d{2}-\d{2}$/.test(str)) {
+      const parsed = new Date(`${str}T00:00:00+05:30`);
+      if (!Number.isNaN(parsed.getTime())) {
+        return parsed.toLocaleDateString("en-IN", {
+          day: "2-digit",
+          month: "short",
+          year: "numeric",
+        });
+      }
+    }
+    return str.replace(/_/g, " ");
+  };
+
+  const removeSingleFilter = (key: string) => {
+    filters.updateFilter(key, "");
+    const nextFilters: Record<string, unknown> = { ...appliedLeadsFilters };
+    delete nextFilters[key];
+    applyFilters(nextFilters);
+  };
 
   const upload = useBulkUpload();
 
@@ -85,9 +151,9 @@ export default function LeadsPage() {
 
         <DashboardCards
           stats={stats}
-          activeStatus={filters.filters.status || "ALL"}
+          activeStatus={appliedLeadsFilters.status || "ALL"}
           onCardClick={(status) => {
-            const updatedFilters: Record<string, any> = { ...filters.filters };
+            const updatedFilters: Record<string, unknown> = { ...appliedLeadsFilters };
             if (!status || status === "ALL") {
               delete updatedFilters.status;
               filters.updateFilter("status", "");
@@ -131,17 +197,35 @@ export default function LeadsPage() {
         <LeadToolbar
           search={search}
           onSearchChange={changeSearch}
+          activeFilterCount={activeFilterCount}
           onCreate={() =>
             router.push("/leads/new")
           }
-          onFilter={() =>
-            setOpenFilter(true)
-          }
+          onFilter={() => {
+            if (!filterOptions && !loadingOptions) {
+              setLoadingOptions(true);
+              getFilterOptions()
+                .then((opts) => setFilterOptions(opts))
+                .finally(() => setLoadingOptions(false));
+            }
+            setOpenFilter(true);
+          }}
           onBulkUpload={() =>
             setOpenUpload(true)
           }
           onExport={() => {}}
-          onRefresh={refresh}
+          onRefresh={() => {
+            refresh();
+            getDashboardStats({
+              ...appliedLeadsFilters,
+              ...(search ? { search } : {}),
+            }).then((data) => {
+              if (data) setStats(data);
+            });
+            getFilterOptions().then((opts) => {
+              if (opts) setFilterOptions(opts);
+            });
+          }}
           onSyncOms={async () => {
             const monthStr = window.prompt("Enter month to sync (YYYY-MM):", new Date().toISOString().slice(0, 7));
             if (!monthStr) return;
@@ -163,6 +247,60 @@ export default function LeadsPage() {
         />
 
         {/* Table */}
+
+        {activeAppliedEntries.length > 0 && (
+          <Box
+            sx={{
+              display: "flex",
+              flexWrap: "wrap",
+              gap: 1,
+              alignItems: "center",
+              px: 1.5,
+              py: 1,
+              bgcolor: "#f8fafc",
+              border: "1px solid #e2e8f0",
+              borderRadius: "10px",
+            }}
+          >
+            <Typography
+              variant="caption"
+              sx={{ color: "#64748b", fontWeight: 700, textTransform: "uppercase", fontSize: "0.7rem" }}
+            >
+              Active Filters:
+            </Typography>
+            {activeAppliedEntries.map(([key, value]) => (
+              <Chip
+                key={key}
+                size="small"
+                label={`${FILTER_LABELS[key] || key}: ${formatAppliedValue(key, value)}`}
+                onDelete={() => removeSingleFilter(key)}
+                sx={{
+                  bgcolor: "#eff6ff",
+                  color: "#1d4ed8",
+                  border: "1px solid #bfdbfe",
+                  fontWeight: 600,
+                  fontSize: "0.75rem",
+                }}
+              />
+            ))}
+            <Button
+              size="small"
+              onClick={() => {
+                filters.resetFilters();
+                resetFilters();
+              }}
+              sx={{
+                ml: "auto",
+                textTransform: "none",
+                fontWeight: 600,
+                fontSize: "0.75rem",
+                color: "#dc2626",
+              }}
+            >
+              Clear All
+            </Button>
+          </Box>
+        )}
 
         <LeadTable
           rows={leads}
@@ -202,6 +340,8 @@ export default function LeadsPage() {
         open={openFilter}
         onClose={() => setOpenFilter(false)}
         filters={filters.filters}
+        filterOptions={filterOptions}
+        loadingOptions={loadingOptions}
         onChange={filters.updateFilter}
         onApply={() => {
           applyFilters(filters.filters);
@@ -209,7 +349,7 @@ export default function LeadsPage() {
         }}
         onReset={() => {
           filters.resetFilters();
-          applyFilters({});
+          resetFilters();
           setOpenFilter(false);
         }}
       />
