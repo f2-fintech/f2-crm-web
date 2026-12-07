@@ -9,6 +9,7 @@ import {
   InputAdornment,
   Tooltip,
   IconButton,
+  Badge,
 } from "@mui/material";
 
 import {
@@ -38,6 +39,8 @@ interface LeadToolbarProps {
   onBulkUpload: () => void;
 
   onSyncOms?: () => void;
+
+  activeFilterCount?: number;
 }
 
 export default function LeadToolbar({
@@ -49,6 +52,7 @@ export default function LeadToolbar({
   onExport,
   onBulkUpload,
   onSyncOms,
+  activeFilterCount = 0,
 }: LeadToolbarProps) {
   return (
     <Stack
@@ -119,7 +123,13 @@ export default function LeadToolbar({
               onFilter
             }
           >
-            <FilterList />
+            <Badge
+              badgeContent={activeFilterCount}
+              color="primary"
+              invisible={activeFilterCount === 0}
+            >
+              <FilterList />
+            </Badge>
           </IconButton>
         </Tooltip>
 

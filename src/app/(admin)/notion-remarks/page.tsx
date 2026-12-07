@@ -141,7 +141,45 @@ function normalizeTextValue(val: unknown, emptySet: Set<string>): string {
   return emptySet.has(trimmed.toLowerCase()) ? "" : trimmed;
 }
 
-const CACHE_KEY = "crm_notion_remarks_cached_v2";
+const CACHE_KEY = "crm_notion_remarks_cached_v3";
+const sheetRowsCache = new Map<string, Record<string, unknown>[]>();
+
+interface RawNotionPagePayload {
+  rows?: Array<Record<string, unknown>>;
+  columns?: Array<{ key?: string; name?: string }>;
+}
+
+function mapSheetRowsForTable(rawPage: RawNotionPagePayload | null | undefined): Record<string, unknown>[] {
+  if (!rawPage || !Array.isArray(rawPage.rows)) return [];
+  const colMap: Record<string, string> = {};
+  if (Array.isArray(rawPage.columns)) {
+    rawPage.columns.forEach((col) => {
+      if (col && col.key) colMap[col.key] = col.name || col.key;
+    });
+  }
+  return rawPage.rows
+    .filter((r) => r && typeof r === "object")
+    .map((row) => {
+      const readable: Record<string, unknown> = { _rowId: String(row.id || "") };
+      Object.entries(row).forEach(([key, value]) => {
+        if (key === "id") return;
+        if (key === "disposition") {
+          readable.disposition = value;
+          return;
+        }
+        if (key === "feedback_notes") {
+          readable.feedback_notes = value;
+          readable["Remarks"] = value;
+          return;
+        }
+        readable[colMap[key] || key] = value;
+      });
+      if (readable.disposition === undefined) readable.disposition = "";
+      if (readable.feedback_notes === undefined) readable.feedback_notes = "";
+      if (readable["Remarks"] === undefined) readable["Remarks"] = readable.feedback_notes || "";
+      return readable;
+    });
+}
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 export default function NotionAdminDashboard() {
@@ -172,15 +210,23 @@ export default function NotionAdminDashboard() {
     try {
       if (isManual === true) {
         setIsRefreshing(true);
+        sheetRowsCache.clear();
       }
       setError(null);
       const res = await api.get("/notion-pages/admin/remarks", { timeout: 60000 });
       const raw = res.data;
       const list = Array.isArray(raw) ? raw : (raw?.data || []);
       setPages(list);
-      try {
-        localStorage.setItem(CACHE_KEY, JSON.stringify(list));
-      } catch (_) {}
+      setTimeout(() => {
+        try {
+          const serialized = JSON.stringify(list);
+          if (serialized.length < 2_000_000) {
+            localStorage.setItem(CACHE_KEY, serialized);
+          } else {
+            localStorage.removeItem(CACHE_KEY);
+          }
+        } catch (_) {}
+      }, 0);
     } catch (err: any) {
       console.error("Failed to fetch notion remarks", err);
       const msg = err?.response?.data?.message || err?.message || "Failed to connect to backend server";
@@ -263,6 +309,43 @@ export default function NotionAdminDashboard() {
 
       const safeRows = Array.isArray(page.rows) ? page.rows : [];
       const remarkCols = Array.isArray(page.remarkColumnNames) ? page.remarkColumnNames : [];
+      const activeRemarkCols = remarkCols.filter(k => k && k.toLowerCase() !== "disposition");
+
+      // Detect phone & name columns once per sheet instead of running regexes for every single row
+      let detectedPhoneKey = "";
+      let detectedNameKey = "";
+      const sampleRow = safeRows[0];
+      if (sampleRow && typeof sampleRow === "object") {
+        for (const k of Object.keys(sampleRow)) {
+          if (!k || k.startsWith("_")) continue;
+          const kl = k.toLowerCase().replace(/[^a-z0-9]/g, "");
+          if (
+            !detectedPhoneKey &&
+            (kl.includes("mobile") ||
+              kl.includes("phone") ||
+              kl.includes("contact") ||
+              kl.includes("whatsapp") ||
+              kl.includes("mob"))
+          ) {
+            detectedPhoneKey = k;
+          } else if (
+            !detectedNameKey &&
+            kl !== "id" &&
+            kl !== "disposition" &&
+            !kl.includes("remark") &&
+            !kl.includes("note") &&
+            !kl.includes("feedback") &&
+            (kl.includes("name") ||
+              kl.includes("candidate") ||
+              kl.includes("customer") ||
+              kl.includes("client") ||
+              kl.includes("lead"))
+          ) {
+            detectedNameKey = k;
+          }
+          if (detectedPhoneKey && detectedNameKey) break;
+        }
+      }
 
       safeRows.forEach((row, rowIdx) => {
         if (!row || typeof row !== "object") return;
@@ -279,32 +362,20 @@ export default function NotionAdminDashboard() {
         } else if (remarksLower) {
           remarkText = remarksLower;
         } else {
-          const found = remarkCols
-            .filter(k => k && k.toLowerCase() !== "disposition")
-            .map(k => normalizeTextValue(row[k], EMPTY_NOTE_VALUES))
-            .find(v => v !== "");
-          if (found) remarkText = found;
+          for (const k of activeRemarkCols) {
+            const val = normalizeTextValue(row[k], EMPTY_NOTE_VALUES);
+            if (val !== "") {
+              remarkText = val;
+              break;
+            }
+          }
         }
 
         const disposition = normalizeTextValue(row.disposition ?? row.Disposition, EMPTY_DISPOSITION_VALUES);
         const textToAnalyze = remarkText || disposition;
 
         // 2. Extract Lead Phone
-        let rawPhone = "";
-        for (const [k, v] of Object.entries(row)) {
-          if (!k || k.startsWith("_") || !v) continue;
-          const kl = k.toLowerCase().replace(/[^a-z0-9]/g, "");
-          if (
-            kl.includes("mobile") ||
-            kl.includes("phone") ||
-            kl.includes("contact") ||
-            kl.includes("whatsapp") ||
-            kl.includes("mob")
-          ) {
-            rawPhone = String(v).trim();
-            break;
-          }
-        }
+        let rawPhone = detectedPhoneKey && row[detectedPhoneKey] ? String(row[detectedPhoneKey]).trim() : "";
         if (!rawPhone) {
           for (const v of Object.values(row)) {
             if (!v) continue;
@@ -319,32 +390,7 @@ export default function NotionAdminDashboard() {
         const cleanPhone = digitsOnly.length === 12 && digitsOnly.startsWith("91") ? digitsOnly.slice(2) : digitsOnly;
 
         // 3. Extract Lead Name
-        let leadName = "";
-        for (const [k, v] of Object.entries(row)) {
-          if (!k || k.startsWith("_") || !v) continue;
-          const kl = k.toLowerCase().replace(/[^a-z0-9]/g, "");
-          if (
-            kl === "id" ||
-            kl === "disposition" ||
-            kl.includes("remark") ||
-            kl.includes("note") ||
-            kl.includes("feedback") ||
-            kl.includes("phone") ||
-            kl.includes("mobile")
-          ) {
-            continue;
-          }
-          if (
-            kl.includes("name") ||
-            kl.includes("candidate") ||
-            kl.includes("customer") ||
-            kl.includes("client") ||
-            kl.includes("lead")
-          ) {
-            leadName = String(v).trim();
-            break;
-          }
-        }
+        let leadName = detectedNameKey && row[detectedNameKey] ? String(row[detectedNameKey]).trim() : "";
         if (!leadName) {
           leadName = row.Name || row.name || row.CANDIDATE_NAME || `Lead #${row._rowId ? String(row._rowId).slice(-4) : rowIdx + 1}`;
         }
@@ -468,8 +514,8 @@ export default function NotionAdminDashboard() {
     return pages.filter(p => {
       if (!p) return false;
       if (selectedTeam !== "All" && (p.teamName || "Unassigned") !== selectedTeam) return false;
-      if (search) {
-        const s = search.toLowerCase();
+      if (search.trim()) {
+        const s = search.trim().toLowerCase();
         return (
           (p.title && p.title.toLowerCase().includes(s)) ||
           (p.teamName && p.teamName.toLowerCase().includes(s)) ||
@@ -835,42 +881,85 @@ export default function NotionAdminDashboard() {
             )}
 
             {/* Sheets Pagination Footer */}
-            {totalSheets > sheetsPerPage && (
+            {totalSheets > 0 && (
               <div className="flex flex-wrap items-center justify-between p-4 bg-white rounded-2xl border border-slate-200 shadow-sm text-xs text-slate-600 gap-3">
                 <div>
-                  Showing <strong>{(currentSheetsPage - 1) * sheetsPerPage + 1}</strong> to <strong>{Math.min(currentSheetsPage * sheetsPerPage, totalSheets)}</strong> of <strong>{totalSheets}</strong> sheets
+                  Showing <strong>{(currentSheetsPage - 1) * sheetsPerPage + 1}</strong> to{" "}
+                  <strong>{Math.min(currentSheetsPage * sheetsPerPage, totalSheets)}</strong> of{" "}
+                  <strong>{totalSheets}</strong> sheets
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    disabled={currentSheetsPage <= 1}
-                    onClick={() => setSheetsPage(p => Math.max(1, p - 1))}
-                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-xs disabled:opacity-40 hover:bg-slate-50 transition"
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={sheetsPerPage}
+                    onChange={(e) => {
+                      setSheetsPerPage(Number(e.target.value));
+                      setSheetsPage(1);
+                    }}
+                    className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 font-semibold text-xs text-slate-700 outline-none focus:ring-2 focus:ring-indigo-400"
                   >
-                    Previous
-                  </button>
-                  {Array.from({ length: totalSheetsPages }, (_, i) => i + 1).slice(
-                    Math.max(0, currentSheetsPage - 3),
-                    Math.min(totalSheetsPages, currentSheetsPage + 2)
-                  ).map(p => (
+                    <option value={8}>8 per page</option>
+                    <option value={15}>15 per page</option>
+                    <option value={30}>30 per page</option>
+                    <option value={50}>50 per page</option>
+                  </select>
+                  <div className="flex items-center gap-1">
                     <button
-                      key={p}
-                      onClick={() => setSheetsPage(p)}
-                      className={`w-7 h-7 rounded-lg text-xs font-bold transition ${
-                        p === currentSheetsPage
-                          ? "bg-indigo-600 text-white shadow-sm"
-                          : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
-                      }`}
+                      type="button"
+                      disabled={currentSheetsPage <= 1}
+                      onClick={() => setSheetsPage(1)}
+                      title="First Page"
+                      className="p-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-600 disabled:opacity-40 hover:bg-slate-50 transition"
                     >
-                      {p}
+                      <ChevronsLeft size={14} />
                     </button>
-                  ))}
-                  <button
-                    disabled={currentSheetsPage >= totalSheetsPages}
-                    onClick={() => setSheetsPage(p => Math.min(totalSheetsPages, p + 1))}
-                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-xs disabled:opacity-40 hover:bg-slate-50 transition"
-                  >
-                    Next
-                  </button>
+                    <button
+                      type="button"
+                      disabled={currentSheetsPage <= 1}
+                      onClick={() => setSheetsPage(Math.max(1, currentSheetsPage - 1))}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-xs disabled:opacity-40 hover:bg-slate-50 transition flex items-center gap-1"
+                    >
+                      <ChevronLeft size={13} /> Previous
+                    </button>
+                    {Array.from({ length: totalSheetsPages }, (_, i) => i + 1)
+                      .filter((p) => p === 1 || p === totalSheetsPages || Math.abs(p - currentSheetsPage) <= 2)
+                      .map((p, idx, arr) => {
+                        const prevP = arr[idx - 1];
+                        const showEllipsis = prevP && p - prevP > 1;
+                        return (
+                          <React.Fragment key={p}>
+                            {showEllipsis && <span className="px-1 text-slate-400">...</span>}
+                            <button
+                              type="button"
+                              onClick={() => setSheetsPage(p)}
+                              className={`w-7 h-7 rounded-lg text-xs font-bold transition ${
+                                p === currentSheetsPage
+                                  ? "bg-indigo-600 text-white shadow-sm"
+                                  : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
+                              }`}
+                            >
+                              {p}
+                            </button>
+                          </React.Fragment>
+                        );
+                      })}
+                    <button
+                      type="button"
+                      disabled={currentSheetsPage >= totalSheetsPages}
+                      onClick={() => setSheetsPage(Math.min(totalSheetsPages, currentSheetsPage + 1))}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-xs disabled:opacity-40 hover:bg-slate-50 transition flex items-center gap-1"
+                    >
+                      Next <ChevronRight size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={currentSheetsPage >= totalSheetsPages}
+                      onClick={() => setSheetsPage(totalSheetsPages)}
+                      title="Last Page"
+                      className="p-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-600 disabled:opacity-40 hover:bg-slate-50 transition"
+                    >
+                      <ChevronsRight size={14} />
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -1323,7 +1412,46 @@ function SheetRowTable({
 }) {
   const [rowPage, setRowPage] = useState(1);
   const [rowsPerPage, setRowsPerPage] = useState(15);
-  const rows = Array.isArray(page?.rows) ? page.rows : [];
+  const [fetchedState, setFetchedState] = useState<{
+    pageId: string;
+    rows: Record<string, unknown>[] | null;
+    done: boolean;
+  }>({ pageId: "", rows: null, done: false });
+
+  const cachedRows = sheetRowsCache.get(page._id);
+  const baseRows = Array.isArray(page?.rows) ? page.rows : [];
+  const baseCount = baseRows.length;
+  const expectedTotal = Number(page?.totalRows) || baseCount;
+  const needsFetch =
+    !cachedRows &&
+    expectedTotal > 0 &&
+    !(expectedTotal <= baseCount && baseCount > 0);
+
+  useEffect(() => {
+    if (!needsFetch) return;
+    let cancelled = false;
+    api
+      .get(`/notion-pages/${page._id}`)
+      .then((res) => {
+        if (cancelled) return;
+        const mapped = mapSheetRowsForTable(res.data);
+        sheetRowsCache.set(page._id, mapped);
+        setFetchedState({ pageId: page._id, rows: mapped, done: true });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setFetchedState({ pageId: page._id, rows: null, done: true });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [page._id, needsFetch]);
+
+  const activeFetchedRows = fetchedState.pageId === page._id ? fetchedState.rows : null;
+  const loadingRows =
+    needsFetch && !(fetchedState.pageId === page._id && fetchedState.done);
+  const rows = cachedRows ?? activeFetchedRows ?? baseRows;
   const remarkCols = Array.isArray(page?.remarkColumnNames) ? page.remarkColumnNames : [];
   const total = rows.length;
   const totalPages = Math.max(1, Math.ceil(total / rowsPerPage));
@@ -1333,8 +1461,21 @@ function SheetRowTable({
     currentPage * rowsPerPage
   );
 
+  if (loadingRows && rows.length === 0) {
+    return (
+      <div className="border-t border-slate-100 py-8 text-center text-xs text-slate-500">
+        Loading sheet rows...
+      </div>
+    );
+  }
+
   return (
     <div className="border-t border-slate-100">
+      {loadingRows && (
+        <div className="px-4 py-1.5 bg-indigo-50 text-[11px] font-semibold text-indigo-700 border-b border-indigo-100">
+          Loading full sheet ({page.totalRows} rows)...
+        </div>
+      )}
       <div className="overflow-x-auto max-h-[450px]">
         <table className="w-full text-sm text-left">
           <thead className="sticky top-0 bg-slate-50 border-b border-slate-200">
