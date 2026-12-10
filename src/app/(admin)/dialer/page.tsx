@@ -127,31 +127,84 @@ export default function DialerPage() {
 
   // Audio player state
   const [activeAudioLog, setActiveAudioLog] = useState<CallLogItem | null>(null);
+  const [audioBlobUrl, setAudioBlobUrl] = useState<string | null>(null);
+  const [audioLoading, setAudioLoading] = useState<boolean>(false);
+  const [audioError, setAudioError] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioRequestIdRef = useRef<number>(0);
   const [copiedPhone, setCopiedPhone] = useState<string | null>(null);
 
-  const handlePlayAudio = (log: CallLogItem) => {
+  useEffect(() => {
+    return () => {
+      if (audioBlobUrl) {
+        URL.revokeObjectURL(audioBlobUrl);
+      }
+    };
+  }, [audioBlobUrl]);
+
+  const closeAudioPlayer = () => {
+    audioRequestIdRef.current += 1;
+    if (audioRef.current) audioRef.current.pause();
+    setActiveAudioLog(null);
+    setAudioBlobUrl(null);
+    setAudioLoading(false);
+    setAudioError(null);
+    setIsPlaying(false);
+  };
+
+  const handlePlayAudio = async (log: CallLogItem) => {
     if (!log.Recording_Path) return;
-    if (activeAudioLog?.log_id === log.log_id) {
-      if (audioRef.current) {
+
+    if (activeAudioLog?.log_id === log.log_id && !audioError) {
+      if (audioLoading) return;
+      if (audioRef.current && audioBlobUrl) {
         if (isPlaying) {
           audioRef.current.pause();
           setIsPlaying(false);
         } else {
           audioRef.current.play().then(() => setIsPlaying(true)).catch(() => {});
         }
+        return;
       }
-    } else {
-      setActiveAudioLog(log);
-      setIsPlaying(true);
+    }
+
+    const requestId = ++audioRequestIdRef.current;
+    if (audioRef.current) audioRef.current.pause();
+    setActiveAudioLog(log);
+    setAudioBlobUrl(null);
+    setAudioError(null);
+    setAudioLoading(true);
+    setIsPlaying(false);
+
+    try {
+      const blob = await dialerService.fetchRecordingBlob(log.Recording_Path);
+      if (audioRequestIdRef.current !== requestId) return;
+
+      const objectUrl = URL.createObjectURL(blob);
+      setAudioBlobUrl(objectUrl);
+      setAudioLoading(false);
+
       setTimeout(() => {
+        if (audioRequestIdRef.current !== requestId) return;
         if (audioRef.current) {
           audioRef.current.playbackRate = playbackRate;
           audioRef.current.play().then(() => setIsPlaying(true)).catch(() => {});
         }
       }, 50);
+    } catch (err: unknown) {
+      if (audioRequestIdRef.current !== requestId) return;
+      setAudioLoading(false);
+      const errObj = err as {
+        response?: { data?: { message?: string } };
+        message?: string;
+      };
+      setAudioError(
+        errObj?.response?.data?.message ||
+          errObj?.message ||
+          "Unable to load call recording"
+      );
     }
   };
 
@@ -213,7 +266,7 @@ export default function DialerPage() {
         setError(
           err.response?.data?.message ||
             err.message ||
-            "Failed to connect to local dialer (192.168.1.220)"
+            "Failed to connect to dialer server"
         );
         setLogs([]);
       }
@@ -2255,23 +2308,19 @@ export default function DialerPage() {
                     {s}x
                   </button>
                 ))}
-                <a
-                  href={activeAudioLog.Recording_Path}
-                  download
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="p-1.5 text-slate-400 hover:text-white rounded-lg transition"
-                  title="Download Recording (.wav)"
-                >
-                  <Download size={15} />
-                </a>
+                {audioBlobUrl && (
+                  <a
+                    href={audioBlobUrl}
+                    download={`recording_${activeAudioLog.log_id || activeAudioLog.dialed_phone_no || "call"}.wav`}
+                    className="p-1.5 text-slate-400 hover:text-white rounded-lg transition"
+                    title="Download Recording (.wav)"
+                  >
+                    <Download size={15} />
+                  </a>
+                )}
                 <button
                   type="button"
-                  onClick={() => {
-                    if (audioRef.current) audioRef.current.pause();
-                    setActiveAudioLog(null);
-                    setIsPlaying(false);
-                  }}
+                  onClick={closeAudioPlayer}
                   className="p-1.5 text-slate-400 hover:text-rose-400 rounded-lg transition cursor-pointer ml-1"
                   title="Close player"
                 >
@@ -2282,16 +2331,34 @@ export default function DialerPage() {
 
             {/* Native HTML5 Audio Controller */}
             <div className="w-full">
-              <audio
-                ref={audioRef}
-                src={activeAudioLog.Recording_Path}
-                controls
-                autoPlay
-                onPlay={() => setIsPlaying(true)}
-                onPause={() => setIsPlaying(false)}
-                onEnded={() => setIsPlaying(false)}
-                className="w-full h-9 rounded-lg"
-              />
+              {audioLoading ? (
+                <div className="h-9 rounded-lg bg-slate-800/80 border border-slate-700/80 flex items-center justify-center gap-2 text-xs text-slate-300">
+                  <span className="h-3.5 w-3.5 rounded-full border-2 border-indigo-400 border-t-transparent animate-spin" />
+                  <span>Loading recording from dialer...</span>
+                </div>
+              ) : audioError ? (
+                <div className="h-9 rounded-lg bg-rose-950/70 border border-rose-700/60 px-3 flex items-center justify-between text-xs text-rose-200">
+                  <span className="truncate">{audioError}</span>
+                  <button
+                    type="button"
+                    onClick={() => handlePlayAudio(activeAudioLog)}
+                    className="ml-2 px-2 py-0.5 rounded bg-rose-700/80 hover:bg-rose-600 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : audioBlobUrl ? (
+                <audio
+                  ref={audioRef}
+                  src={audioBlobUrl}
+                  controls
+                  autoPlay
+                  onPlay={() => setIsPlaying(true)}
+                  onPause={() => setIsPlaying(false)}
+                  onEnded={() => setIsPlaying(false)}
+                  className="w-full h-9 rounded-lg"
+                />
+              ) : null}
             </div>
           </div>
         </div>

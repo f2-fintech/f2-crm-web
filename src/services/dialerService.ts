@@ -125,4 +125,12 @@ export const dialerService = {
     const res = await api.get("/dialer/call-logs", { params });
     return res.data;
   },
+
+  async fetchRecordingBlob(recordingPath: string): Promise<Blob> {
+    const res = await api.get("/dialer/recording", {
+      params: { url: recordingPath },
+      responseType: "blob",
+    });
+    return res.data;
+  },
 };
