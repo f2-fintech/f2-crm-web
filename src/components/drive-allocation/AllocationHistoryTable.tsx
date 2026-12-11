@@ -39,6 +39,12 @@ interface AllocationHistoryTableProps {
   onFileFilterChange: (fileId: string) => void;
   selectedEmployeeFilter: string;
   onEmployeeFilterChange: (employeeId: string) => void;
+  fromDate?: string;
+  onFromDateChange?: (date: string) => void;
+  toDate?: string;
+  onToDateChange?: (date: string) => void;
+  sortOrder?: "desc" | "asc";
+  onSortOrderChange?: (order: "desc" | "asc") => void;
   onPageChange: (page: number) => void;
   stats?: Record<string, { count: number; leads: number }>;
   files?: DiscoveredDriveFile[];
@@ -59,6 +65,12 @@ export default function AllocationHistoryTable({
   onFileFilterChange,
   selectedEmployeeFilter,
   onEmployeeFilterChange,
+  fromDate = "",
+  onFromDateChange,
+  toDate = "",
+  onToDateChange,
+  sortOrder = "desc",
+  onSortOrderChange,
   onPageChange,
   stats,
   files = [],
@@ -384,13 +396,58 @@ export default function AllocationHistoryTable({
             </select>
           )}
 
-          {(selectedFileFilter || selectedEmployeeFilter || search || selectedAction !== "ALL") && (
+          {/* Date Range */}
+          {onFromDateChange && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] text-gray-500 font-medium">From:</span>
+              <input
+                type="date"
+                value={fromDate}
+                onChange={(e) => onFromDateChange(e.target.value)}
+                className="px-2 py-1 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-1 focus:ring-purple-500"
+              />
+            </div>
+          )}
+          {onToDateChange && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] text-gray-500 font-medium">To:</span>
+              <input
+                type="date"
+                value={toDate}
+                onChange={(e) => onToDateChange(e.target.value)}
+                className="px-2 py-1 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-1 focus:ring-purple-500"
+              />
+            </div>
+          )}
+
+          {/* Sort Order (Recent to Last / Oldest to Recent) */}
+          {onSortOrderChange && (
+            <select
+              value={sortOrder}
+              onChange={(e) => onSortOrderChange(e.target.value as "desc" | "asc")}
+              className="px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-200 font-medium focus:outline-none focus:ring-1 focus:ring-purple-500"
+            >
+              <option value="desc">Recent to Last (Latest First)</option>
+              <option value="asc">Oldest to Recent (First to Last)</option>
+            </select>
+          )}
+
+          {(selectedFileFilter ||
+            selectedEmployeeFilter ||
+            search ||
+            selectedAction !== "ALL" ||
+            fromDate ||
+            toDate ||
+            sortOrder !== "desc") && (
             <button
               onClick={() => {
                 onFileFilterChange("");
                 onEmployeeFilterChange("");
                 onSearchChange("");
                 onActionChange("ALL");
+                onFromDateChange?.("");
+                onToDateChange?.("");
+                onSortOrderChange?.("desc");
               }}
               className="text-xs text-purple-600 hover:text-purple-700 font-semibold underline ml-auto"
             >
