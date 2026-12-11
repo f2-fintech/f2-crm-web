@@ -8,7 +8,7 @@ const ReactApexChart = dynamic(
 );
 
 interface LeadStatusChartProps {
-  data: {
+  data?: {
     new: number;
     contacted: number;
     followUp: number;
@@ -18,14 +18,15 @@ interface LeadStatusChartProps {
 }
 
 export default function LeadStatusChart({
-  data,
+  data = { new: 0, contacted: 0, followUp: 0, approved: 0, rejected: 0 },
 }: LeadStatusChartProps) {
+  const safeData = data || { new: 0, contacted: 0, followUp: 0, approved: 0, rejected: 0 };
   const series = [
-    data.new,
-    data.contacted,
-    data.followUp,
-    data.approved,
-    data.rejected,
+    safeData.new ?? 0,
+    safeData.contacted ?? 0,
+    safeData.followUp ?? 0,
+    safeData.approved ?? 0,
+    safeData.rejected ?? 0,
   ];
 
   const options: ApexCharts.ApexOptions = {

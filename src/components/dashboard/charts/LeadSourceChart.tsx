@@ -8,7 +8,7 @@ const ReactApexChart = dynamic(
 );
 
 interface LeadSourceChartProps {
-  data: {
+  data?: {
     website: number;
     facebook: number;
     google: number;
@@ -19,18 +19,19 @@ interface LeadSourceChartProps {
 }
 
 export default function LeadSourceChart({
-  data,
+  data = { website: 0, facebook: 0, google: 0, instagram: 0, manual: 0, dialer: 0 },
 }: LeadSourceChartProps) {
+  const safeData = data || { website: 0, facebook: 0, google: 0, instagram: 0, manual: 0, dialer: 0 };
   const series = [
     {
       name: "Leads",
       data: [
-        data.website,
-        data.facebook,
-        data.google,
-        data.instagram,
-        data.manual,
-        data.dialer,
+        safeData.website ?? 0,
+        safeData.facebook ?? 0,
+        safeData.google ?? 0,
+        safeData.instagram ?? 0,
+        safeData.manual ?? 0,
+        safeData.dialer ?? 0,
       ],
     },
   ];

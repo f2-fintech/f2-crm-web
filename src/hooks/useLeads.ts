@@ -6,18 +6,35 @@ import api from "@/lib/axios";
 export interface LeadFilters {
   search?: string;
   status?: string;
-  priority?: string;
+  omsTicketStatus?: string;
   leadSource?: string;
-  assignedTo?: string;
-  branchId?: string;
-  departmentId?: string;
-  city?: string;
-  state?: string;
+  omsLeadType?: string;
+  omsProvider?: string;
   loanType?: string;
-  employmentType?: string;
-  isConverted?: boolean;
+  city?: string;
+  omsAppliedByName?: string;
+  assignedTo?: string;
+  minAmount?: string | number;
+  maxAmount?: string | number;
   fromDate?: string;
   toDate?: string;
+}
+
+export interface LeadFilterOptions {
+  statuses: string[];
+  omsTicketStatuses: string[];
+  leadSources: string[];
+  omsLeadTypes: string[];
+  omsProviders: string[];
+  loanTypes: string[];
+  cities: string[];
+  appliedByNames: string[];
+  assignedUsers: Array<{ _id: string; name: string }>;
+  hasAmountRange: boolean;
+  dateRange?: {
+    minDate: string | null;
+    maxDate: string | null;
+  };
 }
 
 export default function useLeads() {
@@ -186,18 +203,37 @@ export default function useLeads() {
   // ==========================================
 
   const getDashboardStats =
-    async () => {
+    useCallback(async (customFilters?: LeadFilters) => {
       try {
+        const params: Record<string, any> = {};
+        if (customFilters) {
+          Object.entries(customFilters).forEach(([key, value]) => {
+            if (value !== undefined && value !== "" && value !== null) {
+              params[key] = value;
+            }
+          });
+        }
         const response =
           await api.get(
             "/leads/dashboard/stats",
+            { params },
           );
 
         return response.data.data;
       } catch {
         return null;
       }
-    };
+    }, []);
+
+  const getFilterOptions =
+    useCallback(async (): Promise<LeadFilterOptions | null> => {
+      try {
+        const response = await api.get("/leads/filter-options");
+        return response.data;
+      } catch {
+        return null;
+      }
+    }, []);
       // ==========================================
   // Initial Load
   // ==========================================
@@ -233,6 +269,7 @@ export default function useLeads() {
     setLimit,
     setSearch,
     setFilters,
+    setLoading,
 
     // Methods
     refresh,
@@ -247,5 +284,6 @@ export default function useLeads() {
     resetFilters,
 
     getDashboardStats,
+    getFilterOptions,
   };
 }
