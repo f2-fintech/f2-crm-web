@@ -353,6 +353,9 @@ export const driveAllocationService = {
       employeeId?: string;
       fileId?: string;
       search?: string;
+      fromDate?: string;
+      toDate?: string;
+      sortOrder?: "desc" | "asc";
     } = {}
   ): Promise<{
     data: AllocationHistoryItem[];

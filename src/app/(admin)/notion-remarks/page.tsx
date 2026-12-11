@@ -2,12 +2,13 @@
 
 import React, { useState, useEffect, useMemo } from "react";
 import dynamic from "next/dynamic";
-import { 
+import {
   LayoutDashboard, Users, FileSpreadsheet, MessageSquare,
   TrendingUp, CheckCircle2, XCircle, Clock, Search,
   ChevronDown, ChevronRight, ChevronLeft, ChevronsLeft, ChevronsRight,
   BarChart2, RefreshCw, AlertCircle, X, Flame, Phone, MessageCircle,
-  Copy, Check, Sparkles, Filter, ExternalLink, UserCheck
+  Copy, Check, Sparkles, Filter, ExternalLink, UserCheck,
+  History, Calendar, ArrowUpDown
 } from "lucide-react";
 import api from "@/lib/axios";
 
@@ -19,7 +20,12 @@ interface SheetPage {
   title: string;
   teamName: string;
   assignedTo: string;
+  assignedToId?: string | null;
+  userCreatedAt?: string | null;
+  assignedBy?: string;
+  assignedAt?: string | null;
   createdAt: string;
+  updatedAt?: string;
   columns?: any[];
   columnNames?: string[];
   remarkColumnNames: string[];
@@ -27,6 +33,31 @@ interface SheetPage {
   remarksFilled: number;
   remarksEmpty: number;
   rows: Record<string, any>[];
+}
+
+interface SheetAssignmentLogItem {
+  logId: string;
+  sheetId: string;
+  sheetTitle: string;
+  teamName: string;
+  assignedToId: string | null;
+  assignedToName: string;
+  assignedToEmail: string;
+  assignedToRole: string;
+  userCreatedAt: string | null;
+  assignedByName: string;
+  assignedAt: string | null;
+  totalRows: number;
+  eventType: string;
+}
+
+interface AssignmentLogUserOption {
+  _id: string;
+  name: string;
+  role: string;
+  createdAt: string | null;
+  sheetsCount: number;
+  leadsCount: number;
 }
 
 interface RemarkItem {
@@ -60,13 +91,13 @@ function classifyRemark(text: string): "positive" | "negative" | "neutral" | "em
   if (!text || text.trim() === "" || text.trim() === "-") return "empty";
   const t = text.toLowerCase();
   const neg = [
-    'not interested', 'not eligible', 'ineligible', 'wrong number', 'fake', 'no response', 'not picking', 
-    'switch off', 'switched off', 'busy', 'hang up', 'abusive', 'block', 
+    'not interested', 'not eligible', 'ineligible', 'wrong number', 'fake', 'no response', 'not picking',
+    'switch off', 'switched off', 'busy', 'hang up', 'abusive', 'block',
     'reject', 'invalid', 'call cut', 'cut'
   ];
   const pos = [
-    'interested', 'callback', 'call back', 'done', 'agreed', 'positive', 
-    'meeting', 'met', 'follow up', 'ok', 'yes', 'good', 'connected', 
+    'interested', 'callback', 'call back', 'done', 'agreed', 'positive',
+    'meeting', 'met', 'follow up', 'ok', 'yes', 'good', 'connected',
     'visit', 'willing', 'login'
   ];
   if (neg.some(w => t.includes(w))) return "negative";
@@ -191,8 +222,33 @@ export default function NotionAdminDashboard() {
   // General Filter
   const [search, setSearch] = useState("");
   const [selectedTeam, setSelectedTeam] = useState("All");
+  const [selectedSheetUser, setSelectedSheetUser] = useState("All");
+  const [sheetsFromDate, setSheetsFromDate] = useState("");
+  const [sheetsToDate, setSheetsToDate] = useState("");
+  const [sheetsSortOrder, setSheetsSortOrder] = useState<"desc" | "asc">("desc");
   const [expandedPage, setExpandedPage] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"overview" | "sheets" | "remarks">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "sheets" | "remarks" | "logs">("overview");
+
+  // Sheet Assignment Logs Tab State
+  const [assignmentLogs, setAssignmentLogs] = useState<SheetAssignmentLogItem[]>([]);
+  const [assignmentLogsTotal, setAssignmentLogsTotal] = useState(0);
+  const [assignmentLogsPage, setAssignmentLogsPage] = useState(1);
+  const [assignmentLogsLimit, setAssignmentLogsLimit] = useState(25);
+  const [assignmentLogsTotalPages, setAssignmentLogsTotalPages] = useState(1);
+  const [assignmentLogsSummary, setAssignmentLogsSummary] = useState<{
+    totalLogs: number;
+    totalLeadsAssigned: number;
+    uniqueUsersCount: number;
+  }>({ totalLogs: 0, totalLeadsAssigned: 0, uniqueUsersCount: 0 });
+  const [assignmentLogUsers, setAssignmentLogUsers] = useState<AssignmentLogUserOption[]>([]);
+  const [assignmentLogTeams, setAssignmentLogTeams] = useState<string[]>([]);
+  const [logSearch, setLogSearch] = useState("");
+  const [logUserFilter, setLogUserFilter] = useState("ALL");
+  const [logTeamFilter, setLogTeamFilter] = useState("ALL");
+  const [logFromDate, setLogFromDate] = useState("");
+  const [logToDate, setLogToDate] = useState("");
+  const [logSortOrder, setLogSortOrder] = useState<"desc" | "asc">("desc");
+  const [loadingLogs, setLoadingLogs] = useState(false);
 
   // Sheets Pagination
   const [sheetsPage, setSheetsPage] = useState(1);
@@ -225,7 +281,7 @@ export default function NotionAdminDashboard() {
           } else {
             localStorage.removeItem(CACHE_KEY);
           }
-        } catch (_) {}
+        } catch (_) { }
       }, 0);
     } catch (err: any) {
       console.error("Failed to fetch notion remarks", err);
@@ -247,9 +303,53 @@ export default function NotionAdminDashboard() {
           setLoading(false);
         }
       }
-    } catch (_) {}
+    } catch (_) { }
     fetchData();
   }, []);
+
+  const fetchAssignmentLogs = React.useCallback(async () => {
+    setLoadingLogs(true);
+    try {
+      const res = await api.get("/notion-pages/admin/assignment-logs", {
+        params: {
+          page: assignmentLogsPage,
+          limit: assignmentLogsLimit,
+          ...(logSearch.trim() ? { search: logSearch.trim() } : {}),
+          ...(logUserFilter !== "ALL" ? { userId: logUserFilter } : {}),
+          ...(logTeamFilter !== "ALL" ? { team: logTeamFilter } : {}),
+          ...(logFromDate ? { fromDate: logFromDate } : {}),
+          ...(logToDate ? { toDate: logToDate } : {}),
+          sortOrder: logSortOrder,
+        },
+      });
+      const payload = res.data || {};
+      setAssignmentLogs(Array.isArray(payload.data) ? payload.data : []);
+      setAssignmentLogsTotal(Number(payload.pagination?.total) || 0);
+      setAssignmentLogsTotalPages(Math.max(1, Number(payload.pagination?.totalPages) || 1));
+      setAssignmentLogsSummary(
+        payload.summary || { totalLogs: 0, totalLeadsAssigned: 0, uniqueUsersCount: 0 }
+      );
+      if (Array.isArray(payload.users)) setAssignmentLogUsers(payload.users);
+      if (Array.isArray(payload.teams)) setAssignmentLogTeams(payload.teams);
+    } catch {
+      // Keep UI responsive on error
+    } finally {
+      setLoadingLogs(false);
+    }
+  }, [
+    assignmentLogsPage,
+    assignmentLogsLimit,
+    logSearch,
+    logUserFilter,
+    logTeamFilter,
+    logFromDate,
+    logToDate,
+    logSortOrder,
+  ]);
+
+  useEffect(() => {
+    fetchAssignmentLogs();
+  }, [fetchAssignmentLogs]);
 
   const handleCopy = (phone: string) => {
     if (!phone) return;
@@ -293,7 +393,7 @@ export default function NotionAdminDashboard() {
       if (!teamMap[teamName]) {
         teamMap[teamName] = { positive: 0, negative: 0, neutral: 0, empty: 0, total: 0 };
       }
-      
+
       const pageTotal = Number(page.totalRows) || (Array.isArray(page.rows) ? page.rows.length : 0);
       const pageFilled = Number(page.remarksFilled) || 0;
       const pageEmpty =
@@ -303,7 +403,7 @@ export default function NotionAdminDashboard() {
 
       totalLeads += pageTotal;
       teamMap[teamName].total += pageTotal;
-      
+
       empty += pageEmpty;
       teamMap[teamName].empty += pageEmpty;
 
@@ -349,7 +449,7 @@ export default function NotionAdminDashboard() {
 
       safeRows.forEach((row, rowIdx) => {
         if (!row || typeof row !== "object") return;
-        
+
         // 1. Get real remark text from feedback_notes or dynamic remark columns (NEVER from disposition)
         let remarkText = "";
         const feedbackNote = normalizeTextValue(row.feedback_notes, EMPTY_NOTE_VALUES);
@@ -508,12 +608,33 @@ export default function NotionAdminDashboard() {
     { name: 'No Remark', data: teamNames.map(t => analytics.teamMap[t]?.empty || 0) },
   ];
 
+  const sheetUserOptions = useMemo(() => {
+    const names = new Set<string>();
+    (pages || []).forEach((p) => {
+      if (p?.assignedTo && p.assignedTo !== "Unassigned") names.add(p.assignedTo);
+    });
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [pages]);
+
   // ── Filtered & Paginated Sheets ─────────────────────────────────────────────
   const filteredPages = useMemo(() => {
     if (!Array.isArray(pages)) return [];
-    return pages.filter(p => {
+    const fromMs = sheetsFromDate ? new Date(`${sheetsFromDate}T00:00:00+05:30`).getTime() : null;
+    const toMs = sheetsToDate ? new Date(`${sheetsToDate}T23:59:59.999+05:30`).getTime() : null;
+    const [boundStart, boundEnd] =
+      fromMs && toMs && fromMs > toMs ? [toMs, fromMs] : [fromMs, toMs];
+
+    const list = pages.filter((p) => {
       if (!p) return false;
       if (selectedTeam !== "All" && (p.teamName || "Unassigned") !== selectedTeam) return false;
+      if (selectedSheetUser !== "All" && (p.assignedTo || "Unassigned") !== selectedSheetUser) return false;
+      if (boundStart !== null || boundEnd !== null) {
+        const rawDate = p.assignedAt || p.createdAt;
+        const ts = rawDate ? new Date(rawDate).getTime() : NaN;
+        if (Number.isNaN(ts)) return false;
+        if (boundStart !== null && ts < boundStart) return false;
+        if (boundEnd !== null && ts > boundEnd) return false;
+      }
       if (search.trim()) {
         const s = search.trim().toLowerCase();
         return (
@@ -524,7 +645,14 @@ export default function NotionAdminDashboard() {
       }
       return true;
     });
-  }, [pages, selectedTeam, search]);
+
+    const dir = sheetsSortOrder === "asc" ? 1 : -1;
+    return [...list].sort((a, b) => {
+      const ta = new Date(a.assignedAt || a.createdAt || 0).getTime() || 0;
+      const tb = new Date(b.assignedAt || b.createdAt || 0).getTime() || 0;
+      return (ta - tb) * dir;
+    });
+  }, [pages, selectedTeam, selectedSheetUser, sheetsFromDate, sheetsToDate, sheetsSortOrder, search]);
 
   const totalSheets = filteredPages.length;
   const totalSheetsPages = Math.max(1, Math.ceil(totalSheets / sheetsPerPage));
@@ -678,7 +806,10 @@ export default function NotionAdminDashboard() {
           </div>
         </div>
         <button
-          onClick={() => fetchData(true)}
+          onClick={() => {
+            fetchData(true);
+            fetchAssignmentLogs();
+          }}
           disabled={isRefreshing}
           className="flex items-center gap-2 text-xs font-bold text-slate-600 hover:text-indigo-600 transition-colors bg-slate-50 hover:bg-indigo-50 px-4 py-2 rounded-xl border border-slate-200 hover:border-indigo-200 shadow-2xs disabled:opacity-60"
         >
@@ -710,16 +841,15 @@ export default function NotionAdminDashboard() {
         </div>
 
         {/* ── Tab Nav ── */}
-        <div className="flex gap-1 bg-slate-200/70 p-1 rounded-xl w-fit">
-          {(["overview", "sheets", "remarks"] as const).map(tab => (
+        <div className="flex flex-wrap gap-1 bg-slate-200/70 p-1 rounded-xl w-fit">
+          {(["overview", "sheets", "remarks", "logs"] as const).map(tab => (
             <button
               key={tab}
               onClick={() => setActiveTab(tab)}
-              className={`px-5 py-2 rounded-lg text-xs font-bold transition-all capitalize ${
-                activeTab === tab
+              className={`px-5 py-2 rounded-lg text-xs font-bold transition-all capitalize ${activeTab === tab
                   ? "bg-white text-indigo-700 shadow-sm"
                   : "text-slate-600 hover:text-slate-900"
-              }`}
+                }`}
             >
               {tab === "overview" && <><BarChart2 size={13} className="inline mr-1.5 mb-0.5" />Overview</>}
               {tab === "sheets" && <><FileSpreadsheet size={13} className="inline mr-1.5 mb-0.5" />Sheets ({filteredPages.length})</>}
@@ -729,6 +859,15 @@ export default function NotionAdminDashboard() {
                   Action Hub
                   <span className="ml-1.5 px-2 py-0.5 rounded-full text-[10px] bg-amber-100 text-amber-800 font-extrabold border border-amber-200">
                     {analytics.hotCount + analytics.followupCount} Hot
+                  </span>
+                </>
+              )}
+              {tab === "logs" && (
+                <>
+                  <History size={13} className="inline mr-1.5 mb-0.5 text-indigo-600" />
+                  Assignment Logs
+                  <span className="ml-1.5 px-2 py-0.5 rounded-full text-[10px] bg-indigo-100 text-indigo-800 font-extrabold border border-indigo-200">
+                    {assignmentLogsTotal}
                   </span>
                 </>
               )}
@@ -765,41 +904,114 @@ export default function NotionAdminDashboard() {
         {/* ══════════════════ SHEETS TAB (PAGINATED) ══════════════════ */}
         {activeTab === "sheets" && (
           <div className="space-y-4">
-            {/* Search & Team Filter Bar */}
-            <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex flex-col sm:flex-row gap-3">
-              <div className="relative flex-grow">
-                <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  placeholder="Search sheets by title, team, assignee..."
-                  value={search}
-                  onChange={e => {
-                    setSearch(e.target.value);
-                    setSheetsPage(1);
-                  }}
-                  className="w-full pl-9 pr-4 py-2 rounded-xl border border-slate-200 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-indigo-400 bg-slate-50"
-                />
-              </div>
-              <div className="flex gap-1.5 flex-wrap">
-                <FilterPill
-                  label="All Teams"
-                  active={selectedTeam === "All"}
-                  onClick={() => {
-                    setSelectedTeam("All");
-                    setSheetsPage(1);
-                  }}
-                />
-                {analytics.teams.map(t => (
+            {/* Search, Team, User, Date & Sort Filter Bar */}
+            <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3">
+              <div className="flex flex-col sm:flex-row gap-3">
+                <div className="relative flex-grow">
+                  <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    placeholder="Search sheets by title, team, assignee..."
+                    value={search}
+                    onChange={e => {
+                      setSearch(e.target.value);
+                      setSheetsPage(1);
+                    }}
+                    className="w-full pl-9 pr-4 py-2 rounded-xl border border-slate-200 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-indigo-400 bg-slate-50"
+                  />
+                </div>
+                <div className="flex gap-1.5 flex-wrap">
                   <FilterPill
-                    key={t}
-                    label={t}
-                    active={selectedTeam === t}
+                    label="All Teams"
+                    active={selectedTeam === "All"}
                     onClick={() => {
-                      setSelectedTeam(t);
+                      setSelectedTeam("All");
                       setSheetsPage(1);
                     }}
                   />
-                ))}
+                  {analytics.teams.map(t => (
+                    <FilterPill
+                      key={t}
+                      label={t}
+                      active={selectedTeam === t}
+                      onClick={() => {
+                        setSelectedTeam(t);
+                        setSheetsPage(1);
+                      }}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 pt-2.5 border-t border-slate-100 text-xs">
+                <span className="text-slate-500 font-semibold flex items-center gap-1">
+                  <UserCheck size={13} /> User / Date / Order:
+                </span>
+                <select
+                  value={selectedSheetUser}
+                  onChange={(e) => {
+                    setSelectedSheetUser(e.target.value);
+                    setSheetsPage(1);
+                  }}
+                  className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-400"
+                >
+                  <option value="All">All Users</option>
+                  {sheetUserOptions.map((u) => (
+                    <option key={u} value={u}>
+                      {u}
+                    </option>
+                  ))}
+                </select>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-slate-400 font-semibold">From</span>
+                  <input
+                    type="date"
+                    value={sheetsFromDate}
+                    onChange={(e) => {
+                      setSheetsFromDate(e.target.value);
+                      setSheetsPage(1);
+                    }}
+                    className="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-400"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-slate-400 font-semibold">To</span>
+                  <input
+                    type="date"
+                    value={sheetsToDate}
+                    onChange={(e) => {
+                      setSheetsToDate(e.target.value);
+                      setSheetsPage(1);
+                    }}
+                    className="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-400"
+                  />
+                </div>
+                <select
+                  value={sheetsSortOrder}
+                  onChange={(e) => {
+                    setSheetsSortOrder(e.target.value as "desc" | "asc");
+                    setSheetsPage(1);
+                  }}
+                  className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-400"
+                >
+                  <option value="desc">Recent to Last (Latest First)</option>
+                  <option value="asc">Oldest to Recent (First to Last)</option>
+                </select>
+                {(selectedSheetUser !== "All" || sheetsFromDate || sheetsToDate || sheetsSortOrder !== "desc") && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedSheetUser("All");
+                      setSheetsFromDate("");
+                      setSheetsToDate("");
+                      setSheetsSortOrder("desc");
+                      setSheetsPage(1);
+                    }}
+                    className="ml-auto text-xs font-bold text-rose-600 hover:underline"
+                  >
+                    Clear Filters
+                  </button>
+                )}
               </div>
             </div>
 
@@ -830,12 +1042,28 @@ export default function NotionAdminDashboard() {
                           </div>
                           <div className="min-w-0">
                             <div className="font-bold text-slate-900 text-sm truncate">{page.title}</div>
-                            <div className="flex items-center gap-3 mt-1 text-xs text-slate-400 font-semibold">
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs text-slate-400 font-semibold">
                               <span className="flex items-center gap-1 text-slate-600"><Users size={11} /> {page.teamName}</span>
                               <span>·</span>
                               <span>Assigned: <span className="text-slate-700">{page.assignedTo}</span></span>
                               <span>·</span>
                               <span>{total} leads</span>
+                              {(page.assignedAt || page.createdAt) && (
+                                <>
+                                  <span>·</span>
+                                  <span className="flex items-center gap-1 text-indigo-600">
+                                    <Calendar size={11} />
+                                    Given:{" "}
+                                    {new Date(page.assignedAt || page.createdAt).toLocaleString("en-IN", {
+                                      day: "2-digit",
+                                      month: "short",
+                                      year: "numeric",
+                                      hour: "2-digit",
+                                      minute: "2-digit",
+                                    })}
+                                  </span>
+                                </>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -847,9 +1075,8 @@ export default function NotionAdminDashboard() {
                             </div>
                             <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden border border-slate-200/60">
                               <div
-                                className={`h-full rounded-full transition-all duration-300 ${
-                                  pct >= 75 ? "bg-emerald-500" : pct >= 35 ? "bg-indigo-500" : pct > 0 ? "bg-amber-500" : "bg-slate-300"
-                                }`}
+                                className={`h-full rounded-full transition-all duration-300 ${pct >= 75 ? "bg-emerald-500" : pct >= 35 ? "bg-indigo-500" : pct > 0 ? "bg-amber-500" : "bg-slate-300"
+                                  }`}
                                 style={{ width: `${Math.max(0, pct)}%` }}
                               />
                             </div>
@@ -931,11 +1158,10 @@ export default function NotionAdminDashboard() {
                             <button
                               type="button"
                               onClick={() => setSheetsPage(p)}
-                              className={`w-7 h-7 rounded-lg text-xs font-bold transition ${
-                                p === currentSheetsPage
+                              className={`w-7 h-7 rounded-lg text-xs font-bold transition ${p === currentSheetsPage
                                   ? "bg-indigo-600 text-white shadow-sm"
                                   : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
-                              }`}
+                                }`}
                             >
                               {p}
                             </button>
@@ -1032,11 +1258,10 @@ export default function NotionAdminDashboard() {
                 </span>
                 <button
                   onClick={() => { setCallerFilter("All"); setRemarksPage(1); }}
-                  className={`px-3 py-1 rounded-xl font-bold transition-all whitespace-nowrap ${
-                    callerFilter === "All"
+                  className={`px-3 py-1 rounded-xl font-bold transition-all whitespace-nowrap ${callerFilter === "All"
                       ? "bg-slate-900 text-white shadow-xs"
                       : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                  }`}
+                    }`}
                 >
                   All ({analytics.allRemarks.length})
                 </button>
@@ -1047,11 +1272,10 @@ export default function NotionAdminDashboard() {
                       setCallerFilter(callerFilter === caller.name ? "All" : caller.name);
                       setRemarksPage(1);
                     }}
-                    className={`px-3 py-1 rounded-xl font-semibold transition-all whitespace-nowrap flex items-center gap-1.5 border ${
-                      callerFilter === caller.name
+                    className={`px-3 py-1 rounded-xl font-semibold transition-all whitespace-nowrap flex items-center gap-1.5 border ${callerFilter === caller.name
                         ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
                         : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
-                    }`}
+                      }`}
                   >
                     <span>{caller.name}</span>
                     {caller.hot > 0 && (
@@ -1113,41 +1337,36 @@ export default function NotionAdminDashboard() {
                 <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold">
                   <button
                     onClick={() => { setActionFilter("all_actionable"); setRemarksPage(1); }}
-                    className={`px-3 py-1 rounded-full border transition flex items-center gap-1 ${
-                      actionFilter === "all_actionable" ? "bg-indigo-600 text-white border-indigo-600 shadow-2xs" : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
-                    }`}
+                    className={`px-3 py-1 rounded-full border transition flex items-center gap-1 ${actionFilter === "all_actionable" ? "bg-indigo-600 text-white border-indigo-600 shadow-2xs" : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                      }`}
                   >
                     <Sparkles size={12} /> Hot & Follow-up ({analytics.hotCount + analytics.followupCount})
                   </button>
                   <button
                     onClick={() => { setActionFilter("hot"); setRemarksPage(1); }}
-                    className={`px-3 py-1 rounded-full border transition flex items-center gap-1 ${
-                      actionFilter === "hot" ? "bg-emerald-600 text-white border-emerald-600 shadow-2xs" : "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
-                    }`}
+                    className={`px-3 py-1 rounded-full border transition flex items-center gap-1 ${actionFilter === "hot" ? "bg-emerald-600 text-white border-emerald-600 shadow-2xs" : "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
+                      }`}
                   >
                     <Flame size={12} /> Hot ({analytics.hotCount})
                   </button>
                   <button
                     onClick={() => { setActionFilter("followup"); setRemarksPage(1); }}
-                    className={`px-3 py-1 rounded-full border transition flex items-center gap-1 ${
-                      actionFilter === "followup" ? "bg-amber-600 text-white border-amber-600 shadow-2xs" : "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100"
-                    }`}
+                    className={`px-3 py-1 rounded-full border transition flex items-center gap-1 ${actionFilter === "followup" ? "bg-amber-600 text-white border-amber-600 shadow-2xs" : "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100"
+                      }`}
                   >
                     <Clock size={12} /> Follow-ups ({analytics.followupCount})
                   </button>
                   <button
                     onClick={() => { setActionFilter("notes"); setRemarksPage(1); }}
-                    className={`px-3 py-1 rounded-full border transition flex items-center gap-1 ${
-                      actionFilter === "notes" ? "bg-blue-600 text-white border-blue-600 shadow-2xs" : "bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100"
-                    }`}
+                    className={`px-3 py-1 rounded-full border transition flex items-center gap-1 ${actionFilter === "notes" ? "bg-blue-600 text-white border-blue-600 shadow-2xs" : "bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100"
+                      }`}
                   >
                     <MessageSquare size={12} /> Notes ({analytics.notesCount})
                   </button>
                   <button
                     onClick={() => { setActionFilter("all"); setRemarksPage(1); }}
-                    className={`px-3 py-1 rounded-full border transition ${
-                      actionFilter === "all" ? "bg-slate-800 text-white border-slate-800" : "bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100"
-                    }`}
+                    className={`px-3 py-1 rounded-full border transition ${actionFilter === "all" ? "bg-slate-800 text-white border-slate-800" : "bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100"
+                      }`}
                   >
                     All Feed ({analytics.allRemarks.length})
                   </button>
@@ -1173,26 +1392,24 @@ export default function NotionAdminDashboard() {
                     return (
                       <div
                         key={r.id}
-                        className={`px-6 py-4 hover:bg-slate-50/80 transition-colors ${
-                          isHot
+                        className={`px-6 py-4 hover:bg-slate-50/80 transition-colors ${isHot
                             ? "border-l-4 border-emerald-500 bg-emerald-50/15"
                             : isFollow
-                            ? "border-l-4 border-amber-500 bg-amber-50/15"
-                            : "border-l-4 border-slate-200"
-                        }`}
+                              ? "border-l-4 border-amber-500 bg-amber-50/15"
+                              : "border-l-4 border-slate-200"
+                          }`}
                       >
                         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                           {/* Left: Lead Details */}
                           <div className="flex items-start gap-3.5 min-w-0 flex-grow">
                             {/* Initials Avatar */}
                             <div
-                              className={`w-10 h-10 rounded-xl flex items-center justify-center font-black text-xs flex-shrink-0 shadow-2xs ${
-                                isHot
+                              className={`w-10 h-10 rounded-xl flex items-center justify-center font-black text-xs flex-shrink-0 shadow-2xs ${isHot
                                   ? "bg-emerald-600 text-white"
                                   : isFollow
-                                  ? "bg-amber-500 text-white"
-                                  : "bg-slate-200 text-slate-700"
-                              }`}
+                                    ? "bg-amber-500 text-white"
+                                    : "bg-slate-200 text-slate-700"
+                                }`}
                             >
                               {initials}
                             </div>
@@ -1205,13 +1422,12 @@ export default function NotionAdminDashboard() {
                                 {/* Disposition Pill */}
                                 {r.disposition && (
                                   <span
-                                    className={`text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full border ${
-                                      isHot
+                                    className={`text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full border ${isHot
                                         ? "bg-emerald-100 text-emerald-800 border-emerald-300"
                                         : isFollow
-                                        ? "bg-amber-100 text-amber-800 border-amber-300"
-                                        : "bg-slate-100 text-slate-700 border-slate-200"
-                                    }`}
+                                          ? "bg-amber-100 text-amber-800 border-amber-300"
+                                          : "bg-slate-100 text-slate-700 border-slate-200"
+                                      }`}
                                   >
                                     {isHot ? "🔥 " : isFollow ? "⏰ " : ""}
                                     {r.disposition}
@@ -1362,11 +1578,10 @@ export default function NotionAdminDashboard() {
                           {showEllipsis && <span className="px-1 text-slate-400">...</span>}
                           <button
                             onClick={() => setRemarksPage(p)}
-                            className={`w-7 h-7 rounded-lg text-xs font-bold transition ${
-                              p === currentActionPage
+                            className={`w-7 h-7 rounded-lg text-xs font-bold transition ${p === currentActionPage
                                 ? "bg-indigo-600 text-white shadow-xs"
                                 : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-100"
-                            }`}
+                              }`}
                           >
                             {p}
                           </button>
@@ -1392,6 +1607,345 @@ export default function NotionAdminDashboard() {
                   </button>
                 </div>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* ══════════════════ SHEET ASSIGNMENT LOGS TAB ══════════════════ */}
+        {activeTab === "logs" && (
+          <div className="space-y-4">
+            {/* Summary Strip */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-semibold text-slate-400">Total Sheet Assignments</p>
+                  <p className="text-2xl font-black text-slate-900 mt-1">
+                    {assignmentLogsSummary.totalLogs.toLocaleString()}
+                  </p>
+                </div>
+                <div className="p-2.5 rounded-xl bg-indigo-50 text-indigo-600">
+                  <History size={20} />
+                </div>
+              </div>
+              <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-semibold text-slate-400">Leads Assigned Across Sheets</p>
+                  <p className="text-2xl font-black text-slate-900 mt-1">
+                    {assignmentLogsSummary.totalLeadsAssigned.toLocaleString()}
+                  </p>
+                </div>
+                <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-600">
+                  <FileSpreadsheet size={20} />
+                </div>
+              </div>
+              <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-semibold text-slate-400">Users Assigned Sheets</p>
+                  <p className="text-2xl font-black text-slate-900 mt-1">
+                    {assignmentLogsSummary.uniqueUsersCount.toLocaleString()}
+                  </p>
+                </div>
+                <div className="p-2.5 rounded-xl bg-blue-50 text-blue-600">
+                  <UserCheck size={20} />
+                </div>
+              </div>
+            </div>
+
+            {/* Filter Controls */}
+            <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3">
+              <div className="flex flex-col md:flex-row gap-3">
+                <div className="relative flex-grow">
+                  <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    placeholder="Search sheet name, user, assigned by, team..."
+                    value={logSearch}
+                    onChange={(e) => {
+                      setLogSearch(e.target.value);
+                      setAssignmentLogsPage(1);
+                    }}
+                    className="w-full pl-9 pr-4 py-2 rounded-xl border border-slate-200 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-indigo-400 bg-slate-50"
+                  />
+                </div>
+
+                {/* User Filter (sorted by most recently created user first) */}
+                <select
+                  value={logUserFilter}
+                  onChange={(e) => {
+                    setLogUserFilter(e.target.value);
+                    setAssignmentLogsPage(1);
+                  }}
+                  className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-400 min-w-[230px]"
+                >
+                  <option value="ALL">All Users (Newest Created First)</option>
+                  {assignmentLogUsers.map((u) => {
+                    const joined = u.createdAt
+                      ? new Date(u.createdAt).toLocaleDateString("en-IN", {
+                        day: "2-digit",
+                        month: "short",
+                        year: "2-digit",
+                      })
+                      : "";
+                    return (
+                      <option key={u._id} value={u._id}>
+                        {u.name}
+                        {joined ? ` (Joined ${joined})` : ""} • {u.sheetsCount} sheets
+                      </option>
+                    );
+                  })}
+                </select>
+
+                {/* Team Filter */}
+                <select
+                  value={logTeamFilter}
+                  onChange={(e) => {
+                    setLogTeamFilter(e.target.value);
+                    setAssignmentLogsPage(1);
+                  }}
+                  className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-400"
+                >
+                  <option value="ALL">All Teams</option>
+                  {assignmentLogTeams.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 pt-2.5 border-t border-slate-100 text-xs">
+                <div className="flex items-center gap-1.5">
+                  <Calendar size={13} className="text-slate-400" />
+                  <span className="font-semibold text-slate-500">From:</span>
+                  <input
+                    type="date"
+                    value={logFromDate}
+                    onChange={(e) => {
+                      setLogFromDate(e.target.value);
+                      setAssignmentLogsPage(1);
+                    }}
+                    className="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-400"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-semibold text-slate-500">To:</span>
+                  <input
+                    type="date"
+                    value={logToDate}
+                    onChange={(e) => {
+                      setLogToDate(e.target.value);
+                      setAssignmentLogsPage(1);
+                    }}
+                    className="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-400"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <ArrowUpDown size={13} className="text-indigo-500" />
+                  <span className="font-semibold text-slate-500">Sort:</span>
+                  <select
+                    value={logSortOrder}
+                    onChange={(e) => {
+                      setLogSortOrder(e.target.value as "desc" | "asc");
+                      setAssignmentLogsPage(1);
+                    }}
+                    className="bg-indigo-50 border border-indigo-200 rounded-xl px-3 py-1.5 text-xs font-bold text-indigo-700 outline-none focus:ring-2 focus:ring-indigo-400"
+                  >
+                    <option value="desc">Recent to Last (Latest First)</option>
+                    <option value="asc">Oldest to Recent (First to Last)</option>
+                  </select>
+                </div>
+
+                {(logSearch || logUserFilter !== "ALL" || logTeamFilter !== "ALL" || logFromDate || logToDate || logSortOrder !== "desc") && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLogSearch("");
+                      setLogUserFilter("ALL");
+                      setLogTeamFilter("ALL");
+                      setLogFromDate("");
+                      setLogToDate("");
+                      setLogSortOrder("desc");
+                      setAssignmentLogsPage(1);
+                    }}
+                    className="ml-auto text-xs font-bold text-rose-600 hover:underline"
+                  >
+                    Reset Filters
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Assignment Logs Table */}
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              {loadingLogs && assignmentLogs.length === 0 ? (
+                <div className="py-16 text-center text-xs font-semibold text-slate-500">
+                  Loading sheet assignment logs...
+                </div>
+              ) : assignmentLogs.length === 0 ? (
+                <EmptyState message="No sheet assignment logs match your filters" />
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm text-left">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-500 uppercase tracking-wider">
+                      <tr>
+                        <th className="px-5 py-3.5">#</th>
+                        <th className="px-5 py-3.5">Sheet Assigned Date</th>
+                        <th className="px-5 py-3.5">Assigned To (User)</th>
+                        <th className="px-5 py-3.5">User Created Date</th>
+                        <th className="px-5 py-3.5">Sheet Name</th>
+                        <th className="px-5 py-3.5">Team</th>
+                        <th className="px-5 py-3.5">Leads Given</th>
+                        <th className="px-5 py-3.5">Assigned By</th>
+                        <th className="px-5 py-3.5">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {assignmentLogs.map((log, idx) => (
+                        <tr key={log.logId} className="hover:bg-slate-50/70 transition-colors">
+                          <td className="px-5 py-3.5 text-xs font-mono text-slate-400">
+                            {(assignmentLogsPage - 1) * assignmentLogsLimit + idx + 1}
+                          </td>
+                          <td className="px-5 py-3.5 whitespace-nowrap">
+                            {log.assignedAt ? (
+                              <div>
+                                <div className="font-bold text-slate-800 text-xs">
+                                  {new Date(log.assignedAt).toLocaleDateString("en-IN", {
+                                    day: "2-digit",
+                                    month: "short",
+                                    year: "numeric",
+                                  })}
+                                </div>
+                                <div className="text-[11px] text-slate-400 font-medium">
+                                  {new Date(log.assignedAt).toLocaleTimeString("en-IN", {
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  })}
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="text-xs text-slate-400">—</span>
+                            )}
+                          </td>
+                          <td className="px-5 py-3.5">
+                            <div className="font-bold text-slate-900 text-xs">
+                              {log.assignedToName}
+                            </div>
+                            {log.assignedToRole && (
+                              <div className="text-[11px] text-slate-400 font-medium">
+                                {log.assignedToRole}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-5 py-3.5 whitespace-nowrap">
+                            {log.userCreatedAt ? (
+                              <span className="text-xs font-semibold text-slate-600">
+                                {new Date(log.userCreatedAt).toLocaleDateString("en-IN", {
+                                  day: "2-digit",
+                                  month: "short",
+                                  year: "numeric",
+                                })}
+                              </span>
+                            ) : (
+                              <span className="text-xs text-slate-400">—</span>
+                            )}
+                          </td>
+                          <td className="px-5 py-3.5 font-semibold text-indigo-700 text-xs max-w-[240px] truncate" title={log.sheetTitle}>
+                            {log.sheetTitle}
+                          </td>
+                          <td className="px-5 py-3.5">
+                            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap">
+                              {log.teamName}
+                            </span>
+                          </td>
+                          <td className="px-5 py-3.5">
+                            <span className="text-xs font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                              {log.totalRows.toLocaleString()} leads
+                            </span>
+                          </td>
+                          <td className="px-5 py-3.5 text-xs font-semibold text-slate-700 whitespace-nowrap">
+                            {log.assignedByName}
+                          </td>
+                          <td className="px-5 py-3.5 whitespace-nowrap">
+                            <span
+                              className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${log.eventType === "Reassigned"
+                                  ? "bg-blue-50 text-blue-700 border-blue-200"
+                                  : "bg-indigo-50 text-indigo-700 border-indigo-200"
+                                }`}
+                            >
+                              {log.eventType}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* Assignment Logs Pagination */}
+              {assignmentLogsTotal > 0 && (
+                <div className="flex flex-wrap items-center justify-between px-5 py-3.5 bg-slate-50 border-t border-slate-200 text-xs text-slate-600 gap-3">
+                  <div>
+                    Showing{" "}
+                    <strong>{(assignmentLogsPage - 1) * assignmentLogsLimit + 1}</strong> to{" "}
+                    <strong>
+                      {Math.min(assignmentLogsPage * assignmentLogsLimit, assignmentLogsTotal)}
+                    </strong>{" "}
+                    of <strong>{assignmentLogsTotal}</strong> assignment logs
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={assignmentLogsLimit}
+                      onChange={(e) => {
+                        setAssignmentLogsLimit(Number(e.target.value));
+                        setAssignmentLogsPage(1);
+                      }}
+                      className="bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-700 outline-none"
+                    >
+                      <option value={25}>25 per page</option>
+                      <option value={50}>50 per page</option>
+                      <option value={100}>100 per page</option>
+                    </select>
+                    <button
+                      type="button"
+                      disabled={assignmentLogsPage <= 1}
+                      onClick={() => setAssignmentLogsPage(1)}
+                      className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 disabled:opacity-40 hover:bg-slate-100"
+                    >
+                      <ChevronsLeft size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={assignmentLogsPage <= 1}
+                      onClick={() => setAssignmentLogsPage((p) => Math.max(1, p - 1))}
+                      className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white font-semibold disabled:opacity-40 hover:bg-slate-100 flex items-center gap-1"
+                    >
+                      <ChevronLeft size={13} /> Prev
+                    </button>
+                    <span className="font-bold text-slate-700 px-1">
+                      {assignmentLogsPage} / {assignmentLogsTotalPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={assignmentLogsPage >= assignmentLogsTotalPages}
+                      onClick={() =>
+                        setAssignmentLogsPage((p) => Math.min(assignmentLogsTotalPages, p + 1))
+                      }
+                      className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white font-semibold disabled:opacity-40 hover:bg-slate-100 flex items-center gap-1"
+                    >
+                      Next <ChevronRight size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={assignmentLogsPage >= assignmentLogsTotalPages}
+                      onClick={() => setAssignmentLogsPage(assignmentLogsTotalPages)}
+                      className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 disabled:opacity-40 hover:bg-slate-100"
+                    >
+                      <ChevronsRight size={14} />
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1489,13 +2043,12 @@ function SheetRowTable({
                   return (
                     <th
                       key={col}
-                      className={`px-4 py-3 font-bold text-xs uppercase tracking-wider whitespace-nowrap ${
-                        isRemark
+                      className={`px-4 py-3 font-bold text-xs uppercase tracking-wider whitespace-nowrap ${isRemark
                           ? "text-indigo-600"
                           : isDisp
-                          ? "text-purple-600"
-                          : "text-slate-500"
-                      }`}
+                            ? "text-purple-600"
+                            : "text-slate-500"
+                        }`}
                     >
                       {isRemark ? "💬 " : isDisp ? "📌 " : ""}
                       {col === "disposition" ? "Disposition" : col}
@@ -1609,9 +2162,8 @@ function FilterPill({ label, active, onClick }: { label: string; active: boolean
   return (
     <button
       onClick={onClick}
-      className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
-        active ? "bg-indigo-600 text-white shadow-sm" : "bg-slate-100 text-slate-500 hover:bg-slate-200 border border-slate-200"
-      }`}
+      className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${active ? "bg-indigo-600 text-white shadow-sm" : "bg-slate-100 text-slate-500 hover:bg-slate-200 border border-slate-200"
+        }`}
     >
       {label}
     </button>

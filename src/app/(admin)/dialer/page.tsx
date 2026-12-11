@@ -69,7 +69,11 @@ function formatDurationHMSClient(totalSeconds: number): string {
 }
 
 export default function DialerPage() {
-  const { user, role, isSuperAdmin, isAdmin } = useAuth();
+  const { user, role, isSuperAdmin, isAdmin, isLoading: isAuthLoading } = useAuth();
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
   const isAllowedAdmin = isAdmin || isSuperAdmin;
 
   const [logs, setLogs] = useState<CallLogItem[]>([]);
@@ -897,6 +901,17 @@ export default function DialerPage() {
     link.click();
     document.body.removeChild(link);
   };
+
+  if (!mounted || isAuthLoading) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[60vh] text-center p-6">
+        <div className="h-12 w-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mb-3 animate-pulse">
+          <PhoneCall size={24} />
+        </div>
+        <p className="text-sm font-medium text-slate-500">Loading Dialer Call Logs...</p>
+      </div>
+    );
+  }
 
   if (!isAllowedAdmin) {
     return (

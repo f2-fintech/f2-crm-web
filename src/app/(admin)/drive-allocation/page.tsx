@@ -89,6 +89,9 @@ export default function DriveAllocationPage() {
   const [historyAction, setHistoryAction] = useState("ALL");
   const [historyFileFilter, setHistoryFileFilter] = useState("");
   const [historyEmployeeFilter, setHistoryEmployeeFilter] = useState("");
+  const [historyFromDate, setHistoryFromDate] = useState("");
+  const [historyToDate, setHistoryToDate] = useState("");
+  const [historySortOrder, setHistorySortOrder] = useState<"desc" | "asc">("desc");
   const [historyStats, setHistoryStats] = useState<
     Record<string, { count: number; leads: number }>
   >({});
@@ -265,7 +268,10 @@ export default function DriveAllocationPage() {
       action = "ALL",
       search = "",
       fileId = "",
-      employeeId = ""
+      employeeId = "",
+      fromDate = "",
+      toDate = "",
+      sortOrder: "desc" | "asc" = "desc"
     ) => {
       setLoadingHistory(true);
       try {
@@ -276,6 +282,9 @@ export default function DriveAllocationPage() {
           search: search || undefined,
           fileId: fileId || undefined,
           employeeId: employeeId || undefined,
+          fromDate: fromDate || undefined,
+          toDate: toDate || undefined,
+          sortOrder,
         });
         setHistoryLogs(res.data);
         setHistoryTotal(res.total);
@@ -382,7 +391,10 @@ export default function DriveAllocationPage() {
         historyAction,
         historySearch,
         historyFileFilter,
-        historyEmployeeFilter
+        historyEmployeeFilter,
+        historyFromDate,
+        historyToDate,
+        historySortOrder
       );
     }
   }, [
@@ -392,6 +404,9 @@ export default function DriveAllocationPage() {
     historySearch,
     historyFileFilter,
     historyEmployeeFilter,
+    historyFromDate,
+    historyToDate,
+    historySortOrder,
     loadHistory,
   ]);
 
@@ -948,13 +963,31 @@ export default function DriveAllocationPage() {
               setHistoryEmployeeFilter(eId);
               setHistoryPage(1);
             }}
+            fromDate={historyFromDate}
+            onFromDateChange={(d) => {
+              setHistoryFromDate(d);
+              setHistoryPage(1);
+            }}
+            toDate={historyToDate}
+            onToDateChange={(d) => {
+              setHistoryToDate(d);
+              setHistoryPage(1);
+            }}
+            sortOrder={historySortOrder}
+            onSortOrderChange={(order) => {
+              setHistorySortOrder(order);
+              setHistoryPage(1);
+            }}
             onPageChange={(p) =>
               loadHistory(
                 p,
                 historyAction,
                 historySearch,
                 historyFileFilter,
-                historyEmployeeFilter
+                historyEmployeeFilter,
+                historyFromDate,
+                historyToDate,
+                historySortOrder
               )
             }
             stats={historyStats}
