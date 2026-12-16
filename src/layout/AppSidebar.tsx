@@ -95,11 +95,11 @@ const navItems: NavItem[] = [
 ];
 
 const othersItems: NavItem[] = [
-  {
-    icon: <Sparkles size={18} />,
-    name: "Lead Scoring",
-    path: "/lead-scoring",
-  },
+  // {
+  //   icon: <Sparkles size={18} />,
+  //   name: "Lead Scoring",
+  //   path: "/lead-scoring",
+  // },
   {
     icon: <FolderGit2 size={18} />,
     name: "Drive Allocation",
@@ -177,27 +177,24 @@ const AppSidebar: React.FC = () => {
                 <button
                   id={`sidebar-item-${nav.name.toLowerCase().replace(/\s+/g, '-')}`}
                   onClick={() => handleSubmenuToggle(index, menuType)}
-                  className={`group relative flex w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-[13.5px] font-medium transition-all duration-150 ${
-                    groupOpen
+                  className={`group relative flex w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-[13.5px] font-medium transition-all duration-150 ${groupOpen
                       ? "bg-slate-800/60 text-white ring-1 ring-slate-700/60 shadow-sm"
                       : "text-slate-400 hover:bg-slate-800/40 hover:text-slate-200"
-                  } ${!showLabels ? "lg:justify-center" : "justify-start"}`}
+                    } ${!showLabels ? "lg:justify-center" : "justify-start"}`}
                 >
                   <span
-                    className={`flex h-5 w-5 shrink-0 items-center justify-center transition-colors duration-150 ${
-                      groupOpen
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center transition-colors duration-150 ${groupOpen
                         ? "text-indigo-400"
                         : "text-slate-400 group-hover:text-slate-200"
-                    }`}
+                      }`}
                   >
                     {nav.icon}
                   </span>
                   {showLabels && <span className="truncate">{nav.name}</span>}
                   {showLabels && (
                     <ChevronDownIcon
-                      className={`ml-auto h-4 w-4 shrink-0 transition-transform duration-200 ${
-                        groupOpen ? "rotate-180 text-indigo-400" : "text-slate-500 group-hover:text-slate-400"
-                      }`}
+                      className={`ml-auto h-4 w-4 shrink-0 transition-transform duration-200 ${groupOpen ? "rotate-180 text-indigo-400" : "text-slate-500 group-hover:text-slate-400"
+                        }`}
                     />
                   )}
                 </button>
@@ -208,21 +205,19 @@ const AppSidebar: React.FC = () => {
                     href={nav.path}
                     prefetch={false}
                     onClick={handleLinkClick}
-                    className={`group relative flex items-center gap-3 rounded-lg px-3 py-2 text-[13.5px] font-medium transition-all duration-150 ${
-                      isActive(nav.path)
+                    className={`group relative flex items-center gap-3 rounded-lg px-3 py-2 text-[13.5px] font-medium transition-all duration-150 ${isActive(nav.path)
                         ? "bg-indigo-600/15 text-white ring-1 ring-indigo-500/25 shadow-sm"
                         : "text-slate-400 hover:bg-slate-800/40 hover:text-slate-200"
-                    } ${!showLabels ? "lg:justify-center" : "justify-start"}`}
+                      } ${!showLabels ? "lg:justify-center" : "justify-start"}`}
                   >
                     {isActive(nav.path) && (
                       <span className="absolute left-0 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full bg-indigo-500 shadow-[0_0_8px_rgba(99,102,241,0.6)]" />
                     )}
                     <span
-                      className={`flex h-5 w-5 shrink-0 items-center justify-center transition-colors duration-150 ${
-                        isActive(nav.path)
+                      className={`flex h-5 w-5 shrink-0 items-center justify-center transition-colors duration-150 ${isActive(nav.path)
                           ? "text-indigo-400"
                           : "text-slate-400 group-hover:text-slate-200"
-                      }`}
+                        }`}
                     >
                       {nav.icon}
                     </span>
@@ -251,18 +246,16 @@ const AppSidebar: React.FC = () => {
                           href={subItem.path}
                           prefetch={false}
                           onClick={handleLinkClick}
-                          className={`group flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] transition-all duration-150 ${
-                            isActive(subItem.path)
+                          className={`group flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] transition-all duration-150 ${isActive(subItem.path)
                               ? "bg-indigo-600/10 font-semibold text-indigo-300 ring-1 ring-indigo-500/20"
                               : "text-slate-400 hover:bg-slate-800/40 hover:text-slate-200"
-                          }`}
+                            }`}
                         >
                           <span
-                            className={`h-1.5 w-1.5 rounded-full transition-colors duration-150 ${
-                              isActive(subItem.path)
+                            className={`h-1.5 w-1.5 rounded-full transition-colors duration-150 ${isActive(subItem.path)
                                 ? "bg-indigo-400 shadow-[0_0_6px_rgba(99,102,241,0.7)]"
                                 : "bg-slate-600 group-hover:bg-slate-400"
-                            }`}
+                              }`}
                           />
                           <span className="truncate">{subItem.name}</span>
                           <span className="ml-auto flex items-center gap-1">

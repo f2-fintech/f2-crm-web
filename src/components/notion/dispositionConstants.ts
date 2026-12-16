@@ -71,6 +71,15 @@ export const DISPOSITION_CONFIGS: Record<string, DispositionItemConfig> = {
     dot: "#a855f7",
     category: "RINGING",
   },
+  "Busy": {
+    value: "Busy",
+    label: "Busy",
+    bg: "#e0e7ff",
+    text: "#3730a3",
+    border: "#c7d2fe",
+    dot: "#6366f1",
+    category: "RINGING",
+  },
   "Not interested": {
     value: "Not interested",
     label: "Not interested",
@@ -184,6 +193,9 @@ export function getDispositionConfig(val?: string | null): DispositionItemConfig
   }
 
   // 5. Ringing match
+  if (lower.includes("busy")) {
+    return DISPOSITION_CONFIGS["Busy"];
+  }
   if (lower.includes("voice") || lower.includes("msg") || lower.includes("mail")) {
     return DISPOSITION_CONFIGS["Voice mail"];
   }
