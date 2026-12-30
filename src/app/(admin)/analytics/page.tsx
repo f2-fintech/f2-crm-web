@@ -103,7 +103,9 @@ export default function AnalyticsPage() {
   const [teamId, setTeamId] = useState<string>("ALL");
   const [source, setSource] = useState<string>("ALL");
 
-  const { agentWorkload, loading: dashboardLoading } = useDashboard();
+  const { agentWorkload, loading: dashboardLoading } = useDashboard({
+    onlyAgentWorkload: true,
+  });
   const [execData, setExecData] = useState<ExecutiveAnalyticsData | null>(null);
   const [execLoading, setExecLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -119,7 +121,10 @@ export default function AnalyticsPage() {
       if (teamId && teamId !== "ALL") params.set("teamId", teamId);
       if (source && source !== "ALL") params.set("source", source);
 
-      const res = await axios.get(`/dashboard/executive-analytics?${params.toString()}`);
+      const res = await axios.get(
+        `/dashboard/executive-analytics?${params.toString()}`,
+        { timeout: 120000 },
+      );
       if (res.data?.success && res.data?.data) {
         setExecData(res.data.data);
       } else {

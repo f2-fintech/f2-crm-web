@@ -69,6 +69,7 @@ export default function LeadAnalyticsPage() {
 
       const execRes = await axios.get(
         `/dashboard/executive-analytics?${execParams.toString()}`,
+        { timeout: 120000 },
       );
 
       if (execRes.data?.data) {

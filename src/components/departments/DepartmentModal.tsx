@@ -4,10 +4,31 @@ import { useEffect, useState } from "react";
 import api from "@/lib/axios";
 import toast from "react-hot-toast";
 
+interface UserOption {
+  _id: string;
+  firstName?: string;
+  lastName?: string;
+  role?: string;
+  roleId?: {
+    displayName?: string;
+    name?: string;
+  };
+  isActive?: boolean;
+}
+
+interface DepartmentRecord {
+  _id: string;
+  departmentCode?: string;
+  departmentName?: string;
+  description?: string;
+  headOfDepartment?: string | { _id: string };
+  isActive?: boolean;
+}
+
 interface Props {
   open: boolean;
   mode: "create" | "edit";
-  department?: any;
+  department?: DepartmentRecord | null;
   onClose: () => void;
   onSuccess: () => void;
 }
@@ -20,7 +41,7 @@ export default function DepartmentModal({
   onSuccess,
 }: Props) {
   const [loading, setLoading] = useState(false);
-  const [users, setUsers] = useState<any[]>([]);
+  const [users, setUsers] = useState<UserOption[]>([]);
 
   const [form, setForm] = useState({
     departmentCode: "",
@@ -35,24 +56,36 @@ export default function DepartmentModal({
 
     const fetchUsers = async () => {
       try {
-        const res = await api.get("/users");
-        setUsers(Array.isArray(res.data) ? res.data : res.data.data || []);
+        const res = await api.get("/users", {
+          params: { page: 1, limit: 1000 },
+        });
+        const list: UserOption[] = Array.isArray(res.data)
+          ? res.data
+          : res.data?.data || [];
+        list.sort((a, b) =>
+          `${a.firstName || ""} ${a.lastName || ""}`.localeCompare(
+            `${b.firstName || ""} ${b.lastName || ""}`,
+          ),
+        );
+        setUsers(list);
       } catch (err) {
         console.error(err);
       }
     };
     fetchUsers();
 
-    if (mode === "edit" && department) {
-      setForm({
-        departmentCode: department.departmentCode || "",
-        departmentName: department.departmentName || "",
-        description: department.description || "",
-        headOfDepartment:
-          department.headOfDepartment?._id || department.headOfDepartment || "",
-        isActive: department.isActive,
-      });
-    } else {
+      if (mode === "edit" && department) {
+        setForm({
+          departmentCode: department.departmentCode || "",
+          departmentName: department.departmentName || "",
+          description: department.description || "",
+          headOfDepartment:
+            typeof department.headOfDepartment === "string"
+              ? department.headOfDepartment
+              : department.headOfDepartment?._id || "",
+          isActive: department.isActive ?? true,
+        });
+      } else {
       setForm({
         departmentCode: "",
         departmentName: "",
@@ -98,13 +131,13 @@ export default function DepartmentModal({
     try {
       setLoading(true);
 
-      const payload = { ...form };
+      const payload: Partial<typeof form> = { ...form };
       if (!payload.headOfDepartment) delete payload.headOfDepartment;
 
       const res =
         mode === "create"
           ? await api.post("/departments", payload)
-          : await api.patch(`/departments/${department._id}`, payload);
+          : await api.patch(`/departments/${department?._id}`, payload);
 
       toast.success(
         res.data?.message || (mode === "create" ? "Department created successfully" : "Department updated successfully")
@@ -112,10 +145,11 @@ export default function DepartmentModal({
 
       onSuccess();
       handleClose();
-    } catch (err: any) {
-      toast.error(
-        err?.response?.data?.message || "Something went wrong."
-      );
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message || "Something went wrong.";
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -205,11 +239,16 @@ export default function DepartmentModal({
                 className="w-full rounded-lg border p-3"
               >
                 <option value="">Select Head</option>
-                {users.map((u) => (
-                  <option key={u._id} value={u._id}>
-                    {u.firstName} {u.lastName}
-                  </option>
-                ))}
+                {users.map((u) => {
+                  const roleLabel = u.roleId?.displayName || u.role || "";
+                  return (
+                    <option key={u._id} value={u._id}>
+                      {u.firstName} {u.lastName}
+                      {roleLabel ? ` (${roleLabel})` : ""}
+                      {u.isActive === false ? " [Inactive]" : ""}
+                    </option>
+                  );
+                })}
               </select>
             </div>
             <div>
@@ -250,11 +289,14 @@ export default function DepartmentModal({
               <div>
                 <p className="text-xs text-gray-500">Head Of Department</p>
                 <p className="font-medium">
-                  {users.find((u) => u._id === form.headOfDepartment)
-                    ? `${users.find((u) => u._id === form.headOfDepartment).firstName} ${
-                        users.find((u) => u._id === form.headOfDepartment).lastName
-                      }`
-                    : form.headOfDepartment || "-"}
+                  {(() => {
+                    const found = users.find(
+                      (u) => u._id === form.headOfDepartment,
+                    );
+                    return found
+                      ? `${found.firstName || ""} ${found.lastName || ""}`.trim()
+                      : form.headOfDepartment || "-";
+                  })()}
                 </p>
               </div>
               <div>
