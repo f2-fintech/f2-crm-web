@@ -16,7 +16,8 @@ const defaultDashboard: DashboardData = {
   monthlyLeads: { data: [] }
 };
 
-export default function useDashboard() {
+export default function useDashboard(options?: { onlyAgentWorkload?: boolean }) {
+  const onlyAgentWorkload = Boolean(options?.onlyAgentWorkload);
   const [dashboard, setDashboard] = useState<DashboardData>(defaultDashboard);
   const [pipeline, setPipeline] = useState<any>(null);
   const [movement, setMovement] = useState<any>(null);
@@ -30,13 +31,19 @@ export default function useDashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  // Configurable intervals
-  const POLL_INTERVAL = 60000; // 60 seconds
+  // Configurable intervals (3 minutes so open tabs don't overload EC2/Atlas)
+  const POLL_INTERVAL = 180000;
 
   const loadData = useCallback(async (isBackground = false) => {
     try {
       if (!isBackground) setLoading(true);
       setError("");
+
+      if (onlyAgentWorkload) {
+        const agentRes = await axios.get("/dashboard/agent-workload");
+        setAgentWorkload(agentRes.data.data);
+        return;
+      }
 
       const [dashRes, pipRes, moveRes, stageRes, agentRes, activityRes, slaRes, volRes] = await Promise.allSettled([
         axios.get("/dashboard"),
@@ -75,7 +82,7 @@ export default function useDashboard() {
     } finally {
       if (!isBackground) setLoading(false);
     }
-  }, []);
+  }, [onlyAgentWorkload]);
 
   useEffect(() => {
     loadData();
