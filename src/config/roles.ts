@@ -1,6 +1,7 @@
 export const ROLES = {
   SUPER_ADMIN: "SUPER_ADMIN",
   ADMIN: "ADMIN",
+  SUB_ADMIN: "SUB_ADMIN",
   MANAGER: "MANAGER",
   TEAM_LEADER: "TEAM_LEADER",
   EMPLOYEE: "EMPLOYEE",
@@ -11,6 +12,7 @@ export const ROLES = {
 export const ALL_ROLES = [
   ROLES.SUPER_ADMIN,
   ROLES.ADMIN,
+  ROLES.SUB_ADMIN,
   ROLES.MANAGER,
   ROLES.TEAM_LEADER,
   ROLES.EMPLOYEE,
@@ -19,21 +21,27 @@ export const ALL_ROLES = [
 ];
 
 export const ROUTE_PERMISSIONS: Record<string, string[]> = {
+  // Core System Administration — strictly SUPER_ADMIN & ADMIN only (NO SUB_ADMIN)
   "/users": [ROLES.SUPER_ADMIN, ROLES.ADMIN],
   "/roles": [ROLES.SUPER_ADMIN, ROLES.ADMIN],
   "/permissions": [ROLES.SUPER_ADMIN, ROLES.ADMIN],
   "/departments": [ROLES.SUPER_ADMIN, ROLES.ADMIN],
   "/branches": [ROLES.SUPER_ADMIN, ROLES.ADMIN],
-  "/teams": [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.MANAGER, ROLES.TEAM_LEADER],
   "/settings": [ROLES.SUPER_ADMIN, ROLES.ADMIN],
   "/integrations": [ROLES.SUPER_ADMIN, ROLES.ADMIN],
-  "/drive-allocation": [ROLES.SUPER_ADMIN, ROLES.ADMIN],
-  "/drive-directory": [ROLES.SUPER_ADMIN, ROLES.ADMIN],
-  "/lead-scoring": [ROLES.SUPER_ADMIN, ROLES.ADMIN],
-  "/agents": [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.MANAGER, ROLES.TEAM_LEADER],
-  "/notion-remarks": [ROLES.SUPER_ADMIN, ROLES.ADMIN],
-  "/mis-search": [ROLES.SUPER_ADMIN, ROLES.ADMIN],
-  "/dialer": [ROLES.SUPER_ADMIN, ROLES.ADMIN],
+
+  // Data Operations, Analytics, Calling & MIS — SUB_ADMIN allowed
+  "/teams": [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.SUB_ADMIN, ROLES.MANAGER, ROLES.TEAM_LEADER],
+  "/drive-allocation": [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.SUB_ADMIN],
+  "/drive-directory": [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.SUB_ADMIN],
+  "/mis-search": [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.SUB_ADMIN],
+  "/lead-scoring": [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.SUB_ADMIN],
+  "/agents": [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.SUB_ADMIN, ROLES.MANAGER, ROLES.TEAM_LEADER],
+  "/analytics": [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.SUB_ADMIN, ROLES.MANAGER, ROLES.TEAM_LEADER],
+  "/leads/analytics": [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.SUB_ADMIN, ROLES.MANAGER, ROLES.TEAM_LEADER],
+  "/notion-remarks": ALL_ROLES,
+  "/whatsapp": ALL_ROLES,
+  "/dialer": ALL_ROLES,
 };
 
 export const hasPermission = (pathname: string, userRole: string): boolean => {

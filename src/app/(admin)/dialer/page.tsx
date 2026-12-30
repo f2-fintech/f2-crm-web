@@ -35,6 +35,10 @@ import {
   Award,
   FileText,
   Printer,
+  Sparkles,
+  UserCheck,
+  Zap,
+  BarChart3,
 } from "lucide-react";
 import {
   dialerService,
@@ -44,6 +48,17 @@ import {
   AgentLeaderboardItem,
   PerformanceSheetRow,
 } from "@/services/dialerService";
+import {
+  aiSummaryService,
+  CallInsightSummaryBadge,
+} from "@/services/aiSummaryService";
+import CallIntelligenceDrawer, {
+  DrawerTab,
+} from "@/components/dialer/CallIntelligenceDrawer";
+import PowerDialerWorkspace, {
+  PowerDialInitialTarget,
+} from "@/components/dialer/PowerDialerWorkspace";
+import DialerAnalyticsView from "@/components/dialer/DialerAnalyticsView";
 import { useAuth } from "@/hooks/useAuth";
 
 function parseDurationSecondsClient(raw?: string | null): number {
@@ -69,12 +84,12 @@ function formatDurationHMSClient(totalSeconds: number): string {
 }
 
 export default function DialerPage() {
-  const { user, role, isSuperAdmin, isAdmin, isLoading: isAuthLoading } = useAuth();
+  const { user, role, isSuperAdmin, isAdmin, isSubAdmin, isLoading: isAuthLoading } = useAuth();
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
     setMounted(true);
   }, []);
-  const isAllowedAdmin = isAdmin || isSuperAdmin;
+  const isAllowedAdmin = isAdmin || isSuperAdmin || isSubAdmin;
 
   const [logs, setLogs] = useState<CallLogItem[]>([]);
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
@@ -103,7 +118,24 @@ export default function DialerPage() {
   // Live auto-refresh & simplified workspace view tabs
   const [liveAutoRefresh, setLiveAutoRefresh] = useState<boolean>(true);
   const [lastSyncedAt, setLastSyncedAt] = useState<string>("");
-  const [activeView, setActiveView] = useState<"logs" | "ranking" | "remarks" | "performance">("logs");
+  const [activeView, setActiveView] = useState<"logs" | "ranking" | "remarks" | "performance" | "analytics" | "power">("logs");
+  const [powerInitialTarget, setPowerInitialTarget] = useState<PowerDialInitialTarget | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("view") === "power") {
+      setActiveView("power");
+      const ph = params.get("phone");
+      if (ph) {
+        setPowerInitialTarget({
+          phone: ph,
+          customerName: params.get("name") || undefined,
+          leadMongoId: params.get("leadId") || undefined,
+        });
+      }
+    }
+  }, []);
   const [rankingSortBy, setRankingSortBy] = useState<"score" | "connected" | "talktime">("score");
   const [expandedRemarkAgent, setExpandedRemarkAgent] = useState<string | null>(null);
   const [perfAgentSearch, setPerfAgentSearch] = useState<string>("");
@@ -123,7 +155,15 @@ export default function DialerPage() {
   const [searchPhone, setSearchPhone] = useState<string>("");
   const [selectedAgent, setSelectedAgent] = useState<string>("");
   const [selectedCallType, setSelectedCallType] = useState<string>("");
+  const [hideSystemDispose, setHideSystemDispose] = useState<boolean>(true);
   const [limit, setLimit] = useState<number>(1000);
+
+  // When switching to Analytics tab with a capped 1,000-row fetch, auto-expand limit to capture full-day hours
+  useEffect(() => {
+    if (activeView === "analytics" && limit < 5000 && logs.length >= limit) {
+      setLimit(5000);
+    }
+  }, [activeView, limit, logs.length]);
 
   // Client-side pagination state
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -139,6 +179,32 @@ export default function DialerPage() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioRequestIdRef = useRef<number>(0);
   const [copiedPhone, setCopiedPhone] = useState<string | null>(null);
+
+  // Salesmax Phase 1: AI Call Intelligence & Caller 360 Drawer State
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>("ai");
+  const [drawerLog, setDrawerLog] = useState<CallLogItem | null>(null);
+  const [drawerPhone, setDrawerPhone] = useState<string>("");
+  const [insightsMap, setInsightsMap] = useState<Record<string, CallInsightSummaryBadge>>({});
+
+  const openAiDrawer = useCallback(
+    (log: CallLogItem | null, phoneOverride?: string, tab: DrawerTab = "ai") => {
+      setDrawerLog(log);
+      setDrawerPhone(
+        phoneOverride || log?.dialed_phone_no || log?.phone || "",
+      );
+      setDrawerTab(tab);
+      setDrawerOpen(true);
+    },
+    [],
+  );
+
+  const handleInsightSaved = useCallback(
+    (logId: string, badge: CallInsightSummaryBadge) => {
+      setInsightsMap((prev) => ({ ...prev, [logId]: badge }));
+    },
+    [],
+  );
 
   useEffect(() => {
     return () => {
@@ -168,7 +234,7 @@ export default function DialerPage() {
           audioRef.current.pause();
           setIsPlaying(false);
         } else {
-          audioRef.current.play().then(() => setIsPlaying(true)).catch(() => {});
+          audioRef.current.play().then(() => setIsPlaying(true)).catch(() => { });
         }
         return;
       }
@@ -194,7 +260,7 @@ export default function DialerPage() {
         if (audioRequestIdRef.current !== requestId) return;
         if (audioRef.current) {
           audioRef.current.playbackRate = playbackRate;
-          audioRef.current.play().then(() => setIsPlaying(true)).catch(() => {});
+          audioRef.current.play().then(() => setIsPlaying(true)).catch(() => { });
         }
       }, 50);
     } catch (err: unknown) {
@@ -206,8 +272,8 @@ export default function DialerPage() {
       };
       setAudioError(
         errObj?.response?.data?.message ||
-          errObj?.message ||
-          "Unable to load call recording"
+        errObj?.message ||
+        "Unable to load call recording"
       );
     }
   };
@@ -269,8 +335,8 @@ export default function DialerPage() {
       if (!silent) {
         setError(
           err.response?.data?.message ||
-            err.message ||
-            "Failed to connect to dialer server"
+          err.message ||
+          "Failed to connect to dialer server"
         );
         setLogs([]);
       }
@@ -280,18 +346,18 @@ export default function DialerPage() {
   }, [fromDate, toDate, searchPhone, selectedAgent, limit]);
 
   useEffect(() => {
-    if (isAdmin || isSuperAdmin) {
+    if (isAllowedAdmin) {
       fetchCallLogs(false);
     }
-  }, [fetchCallLogs, isAdmin, isSuperAdmin]);
+  }, [fetchCallLogs, isAllowedAdmin]);
 
   useEffect(() => {
-    if (!liveAutoRefresh || (!isAdmin && !isSuperAdmin)) return;
+    if (!liveAutoRefresh || !isAllowedAdmin) return;
     const interval = setInterval(() => {
       fetchCallLogs(true);
     }, 30000);
     return () => clearInterval(interval);
-  }, [liveAutoRefresh, fetchCallLogs, isAdmin, isSuperAdmin]);
+  }, [liveAutoRefresh, fetchCallLogs, isAllowedAdmin]);
 
   // Unique agents combining all team members + agents in logs
   const uniqueAgents = useMemo(() => {
@@ -373,44 +439,65 @@ export default function DialerPage() {
       .sort((a, b) => b.callCount - a.callCount || a.name.localeCompare(b.name));
   }, [logs, teamMembers]);
 
+  const isSystemDisposeCall = useCallback((log: CallLogItem): boolean => {
+    const callType = String(log.CallType || "").trim().toLowerCase();
+    const disp = String(log.disposition || "").trim().toLowerCase();
+    return (
+      callType === "system dispose" ||
+      callType === "system disposition" ||
+      disp === "system dispose" ||
+      disp === "system disposition"
+    );
+  }, []);
+
+  const systemDisposeCount = useMemo(
+    () => logs.filter((log) => isSystemDisposeCall(log)).length,
+    [logs, isSystemDisposeCall],
+  );
+
   // Unique call types
   const uniqueCallTypes = useMemo(() => {
     const set = new Set<string>();
     logs.forEach((log) => {
+      if (hideSystemDispose && isSystemDisposeCall(log)) {
+        return;
+      }
       if (log.CallType && log.CallType.trim()) {
         set.add(log.CallType.trim());
       }
     });
     return Array.from(set).sort();
-  }, [logs]);
+  }, [logs, hideSystemDispose, isSystemDisposeCall]);
 
-  // Client-side search and filters
-  const filteredLogs = useMemo(() => {
+  const agentScopedLogs = useMemo(() => {
     return logs.filter((log) => {
-      if (selectedCallType && log.CallType !== selectedCallType) {
-        return false;
-      }
-
+      if (selectedCallType && log.CallType !== selectedCallType) return false;
       if (selectedAgent) {
         const code = (log.agent_name || log.extension_no || "").trim();
         const name = (log.employee_code || "").trim().toLowerCase();
         const target = selectedAgent.toLowerCase();
-
         const matchCode = code && code === selectedAgent;
         const matchName = name && name === target;
-        if (!matchCode && !matchName) {
-          return false;
-        }
+        if (!matchCode && !matchName) return false;
       }
-
       return true;
     });
   }, [logs, selectedCallType, selectedAgent]);
 
+  // Client-side search and filters
+  const filteredLogs = useMemo(() => {
+    return agentScopedLogs.filter((log) => {
+      if (hideSystemDispose && isSystemDisposeCall(log)) {
+        return false;
+      }
+      return true;
+    });
+  }, [agentScopedLogs, hideSystemDispose, isSystemDisposeCall]);
+
   // Reset page when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [fromDate, toDate, searchPhone, selectedAgent, selectedCallType, limit]);
+  }, [fromDate, toDate, searchPhone, selectedAgent, selectedCallType, hideSystemDispose, limit]);
 
   // Computed Agent Performance Leaderboard & Remarks Summary (uses backend leaderboard or computes cleanly from logs)
   const performanceSummary = useMemo(() => {
@@ -574,25 +661,25 @@ export default function DialerPage() {
       backendPerfSheet.length > 0
         ? backendPerfSheet
         : computedList.map((ag, idx) => ({
-            sn: idx + 1,
-            agentName: ag.name.toUpperCase(),
-            agentId: ag.code || "--",
-            offered: ag.totalCalls,
-            connected: ag.answeredCalls,
-            missed: ag.unansweredCalls,
-            connectRate: ag.connectRate,
-            totalTalkSeconds: ag.talkTimeSeconds,
-            totalTalk: ag.talkTimeFormatted,
-            loginTime: "00:00:00",
-            logoutTime: "00:00:00",
-            loginHrsSeconds: 0,
-            loginHrs: "00:00:00",
-            idleTimeSeconds: 0,
-            idleTime: "00:00:00",
-            remarksCount: ag.remarksCount,
-            rank: ag.rank,
-            score: ag.score,
-          }));
+          sn: idx + 1,
+          agentName: ag.name.toUpperCase(),
+          agentId: ag.code || "--",
+          offered: ag.totalCalls,
+          connected: ag.answeredCalls,
+          missed: ag.unansweredCalls,
+          connectRate: ag.connectRate,
+          totalTalkSeconds: ag.talkTimeSeconds,
+          totalTalk: ag.talkTimeFormatted,
+          loginTime: "00:00:00",
+          logoutTime: "00:00:00",
+          loginHrsSeconds: 0,
+          loginHrs: "00:00:00",
+          idleTimeSeconds: 0,
+          idleTime: "00:00:00",
+          remarksCount: ag.remarksCount,
+          rank: ag.rank,
+          score: ag.score,
+        }));
 
     const searchQ = perfAgentSearch.trim().toLowerCase();
     const sortedPerfRows = [...baseSheetRows]
@@ -637,6 +724,31 @@ export default function DialerPage() {
     const start = (validPage - 1) * pageSize;
     return filteredLogs.slice(start, start + pageSize);
   }, [filteredLogs, validPage, pageSize]);
+
+  // Fetch cached AI insight badges for visible call rows without affecting existing dialer flow
+  useEffect(() => {
+    const ids = paginatedLogs
+      .map((l) => (l.log_id ? String(l.log_id) : ""))
+      .filter((id) => Boolean(id) && !insightsMap[id]);
+    if (ids.length === 0) return;
+
+    let cancelled = false;
+    aiSummaryService
+      .getCallInsightsBatch(ids)
+      .then((res) => {
+        if (cancelled || !res?.insights) return;
+        if (Object.keys(res.insights).length > 0) {
+          setInsightsMap((prev) => ({ ...prev, ...res.insights }));
+        }
+      })
+      .catch(() => {
+        // Non-blocking: ignore badge lookup errors
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [paginatedLogs, insightsMap]);
 
   const handleCopyPhone = (phone: string) => {
     navigator.clipboard.writeText(phone);
@@ -915,14 +1027,29 @@ export default function DialerPage() {
 
   if (!isAllowedAdmin) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh] text-center p-6">
-        <div className="h-16 w-16 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mb-4">
-          <PhoneCall size={32} />
+      <div className="space-y-6 p-4 sm:p-7 max-w-[1720px] mx-auto min-h-screen">
+        <div className="bg-white/90 backdrop-blur-md p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="p-3 rounded-xl bg-gradient-to-br from-indigo-500 to-indigo-600 text-white shadow-md shadow-indigo-100 flex items-center justify-center">
+              <Zap size={22} className="stroke-[2.2]" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+                  Power Dialer &amp; Calling Queue
+                </h1>
+                <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/70 text-indigo-700 text-[11px] font-bold tracking-wide">
+                  My Assigned Leads
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 font-medium mt-1">
+                Dial your assigned leads &amp; pending follow-ups with Caller 360 intelligence and 1-click disposition
+              </p>
+            </div>
+          </div>
         </div>
-        <h2 className="text-xl font-bold text-slate-800">Access Restricted</h2>
-        <p className="text-sm text-slate-500 mt-1 max-w-md">
-          Dialer Call Logs are strictly restricted to Administrators only.
-        </p>
+
+        <PowerDialerWorkspace initialTarget={powerInitialTarget} />
       </div>
     );
   }
@@ -957,11 +1084,10 @@ export default function DialerPage() {
           <button
             type="button"
             onClick={() => setLiveAutoRefresh((v) => !v)}
-            className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
-              liveAutoRefresh
+            className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer ${liveAutoRefresh
                 ? "bg-emerald-50 border-emerald-200 text-emerald-700 shadow-2xs"
                 : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
-            }`}
+              }`}
             title="Auto-sync live dialer logs every 30 seconds"
           >
             <Radio
@@ -1204,11 +1330,10 @@ export default function DialerPage() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => setSelectedAgent("")}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                !selectedAgent
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${!selectedAgent
                   ? "bg-indigo-600 text-white shadow-xs shadow-indigo-100"
                   : "bg-slate-100 text-slate-700 hover:bg-slate-200/70"
-              }`}
+                }`}
             >
               All Team ({logs.length} calls)
             </button>
@@ -1225,13 +1350,12 @@ export default function DialerPage() {
                   onClick={() =>
                     setSelectedAgent(isSelected ? "" : (ag.code || ag.name))
                   }
-                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
-                    isSelected
+                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${isSelected
                       ? "bg-indigo-600 text-white border-indigo-600 shadow-xs shadow-indigo-100"
                       : ag.callCount > 0
-                      ? "bg-emerald-50/70 text-emerald-800 border-emerald-200/80 hover:bg-emerald-100/70"
-                      : "bg-slate-50 text-slate-600 border-slate-200/80 hover:bg-slate-100"
-                  }`}
+                        ? "bg-emerald-50/70 text-emerald-800 border-emerald-200/80 hover:bg-emerald-100/70"
+                        : "bg-slate-50 text-slate-600 border-slate-200/80 hover:bg-slate-100"
+                    }`}
                 >
                   <span>{ag.name}</span>
                   {ag.code && (
@@ -1240,13 +1364,12 @@ export default function DialerPage() {
                     </span>
                   )}
                   <span
-                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
-                      isSelected
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${isSelected
                         ? "bg-white/20 text-white"
                         : ag.callCount > 0
-                        ? "bg-emerald-200/60 text-emerald-900"
-                        : "bg-slate-200/80 text-slate-600"
-                    }`}
+                          ? "bg-emerald-200/60 text-emerald-900"
+                          : "bg-slate-200/80 text-slate-600"
+                      }`}
                   >
                     {ag.callCount} calls
                   </span>
@@ -1344,6 +1467,28 @@ export default function DialerPage() {
             <option value={10000}>Limit 10,000</option>
           </select>
 
+          {/* Toggle System Dispose Calls */}
+          {systemDisposeCount > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setHideSystemDispose((prev) => !prev);
+                if (!hideSystemDispose && /^system\s*dispos/i.test(selectedCallType)) {
+                  setSelectedCallType("");
+                }
+              }}
+              className={`px-3 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer ${hideSystemDispose
+                  ? "bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200/70"
+                  : "bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100/80"
+                }`}
+              title="System Dispose / auto-timeout calls ko hide ya show karein"
+            >
+              {hideSystemDispose
+                ? `System Dispose Hidden (${systemDisposeCount})`
+                : `Showing System Dispose (${systemDisposeCount})`}
+            </button>
+          )}
+
           {/* Apply Filter Button */}
           <button
             onClick={() => fetchCallLogs(false)}
@@ -1360,11 +1505,10 @@ export default function DialerPage() {
           <button
             type="button"
             onClick={() => setActiveView("logs")}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-              activeView === "logs"
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${activeView === "logs"
                 ? "bg-white text-indigo-700 shadow-xs"
                 : "text-slate-600 hover:text-slate-900"
-            }`}
+              }`}
           >
             <PhoneCall size={14} />
             <span>Live Call Logs ({filteredLogs.length})</span>
@@ -1372,11 +1516,10 @@ export default function DialerPage() {
           <button
             type="button"
             onClick={() => setActiveView("ranking")}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-              activeView === "ranking"
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${activeView === "ranking"
                 ? "bg-white text-amber-700 shadow-xs"
                 : "text-slate-600 hover:text-slate-900"
-            }`}
+              }`}
           >
             <Trophy size={14} />
             <span>Top Performer Ranking ({performanceSummary.leaderboard.length})</span>
@@ -1384,11 +1527,10 @@ export default function DialerPage() {
           <button
             type="button"
             onClick={() => setActiveView("remarks")}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-              activeView === "remarks"
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${activeView === "remarks"
                 ? "bg-white text-emerald-700 shadow-xs"
                 : "text-slate-600 hover:text-slate-900"
-            }`}
+              }`}
           >
             <MessageSquare size={14} />
             <span>Agent-wise Remarks ({performanceSummary.totalRemarksCount})</span>
@@ -1396,14 +1538,35 @@ export default function DialerPage() {
           <button
             type="button"
             onClick={() => setActiveView("performance")}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-              activeView === "performance"
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${activeView === "performance"
                 ? "bg-white text-orange-700 shadow-xs"
                 : "text-slate-600 hover:text-slate-900"
-            }`}
+              }`}
           >
             <FileText size={14} />
             <span>Performance Sheet (PDF)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveView("analytics")}
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${activeView === "analytics"
+                ? "bg-white text-purple-700 shadow-xs"
+                : "text-slate-600 hover:text-slate-900"
+              }`}
+          >
+            <BarChart3 size={14} />
+            <span>Call Analytics (Graphs)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveView("power")}
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${activeView === "power"
+                ? "bg-indigo-600 text-white shadow-xs"
+                : "text-indigo-700 hover:bg-white/80"
+              }`}
+          >
+            <Zap size={14} />
+            <span>Power Dialer Queue</span>
           </button>
         </div>
 
@@ -1418,6 +1581,24 @@ export default function DialerPage() {
           </button>
         )}
       </div>
+
+      {/* Phase 2: Power Dialer Queue + Click-to-Call Cockpit */}
+      {activeView === "power" && (
+        <PowerDialerWorkspace initialTarget={powerInitialTarget} />
+      )}
+
+      {/* Dialer Performance Analytics: Hour-wise, Daily, Monthly Graphs & Peak/Lowest Hours */}
+      {activeView === "analytics" && (
+        <DialerAnalyticsView
+          logs={filteredLogs}
+          allLogs={agentScopedLogs}
+          leaderboard={performanceSummary.leaderboard}
+          teamMembers={teamMembers}
+          currentLimit={limit}
+          loading={loading}
+          onIncreaseLimit={(nextLimit) => setLimit(nextLimit)}
+        />
+      )}
 
       {/* View 2: Top Performer Ranking Leaderboard */}
       {activeView === "ranking" && (
@@ -1443,11 +1624,10 @@ export default function DialerPage() {
                   key={opt.key}
                   type="button"
                   onClick={() => setRankingSortBy(opt.key as "score" | "connected" | "talktime")}
-                  className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer border ${
-                    rankingSortBy === opt.key
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer border ${rankingSortBy === opt.key
                       ? "bg-indigo-600 text-white border-indigo-600 shadow-2xs"
                       : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
-                  }`}
+                    }`}
                 >
                   {opt.label}
                 </button>
@@ -1485,10 +1665,10 @@ export default function DialerPage() {
                       displayRank === 1
                         ? "bg-amber-100 text-amber-800 border-amber-300"
                         : displayRank === 2
-                        ? "bg-slate-200 text-slate-800 border-slate-300"
-                        : displayRank === 3
-                        ? "bg-orange-100 text-orange-800 border-orange-300"
-                        : "bg-slate-50 text-slate-500 border-slate-200";
+                          ? "bg-slate-200 text-slate-800 border-slate-300"
+                          : displayRank === 3
+                            ? "bg-orange-100 text-orange-800 border-orange-300"
+                            : "bg-slate-50 text-slate-500 border-slate-200";
                     return (
                       <tr key={ag.id || ag.name} className="hover:bg-slate-50/80 transition">
                         <td className="py-3 px-4 text-center">
@@ -1643,13 +1823,37 @@ export default function DialerPage() {
                                 </div>
                                 <div className="flex items-center gap-1.5 shrink-0">
                                   {item.recordingPath && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => handlePlayAudio(item.rawLog)}
+                                        className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 cursor-pointer"
+                                        title="Play Recording"
+                                      >
+                                        <Play size={11} className="fill-emerald-700" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => openAiDrawer(item.rawLog, item.phone, "ai")}
+                                        className="px-1.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                        title="AI Call Intelligence"
+                                      >
+                                        <Sparkles size={10} />
+                                        {insightsMap[String(item.logId)]
+                                          ? `${insightsMap[String(item.logId)].qaScore}/10`
+                                          : "AI"}
+                                      </button>
+                                    </>
+                                  )}
+                                  {item.phone && item.phone !== "--" && (
                                     <button
                                       type="button"
-                                      onClick={() => handlePlayAudio(item.rawLog)}
-                                      className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 cursor-pointer"
-                                      title="Play Recording"
+                                      onClick={() => openAiDrawer(item.rawLog, item.phone, "caller360")}
+                                      className="px-1.5 py-1 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                      title="Caller 360 Profile"
                                     >
-                                      <Play size={11} className="fill-emerald-700" />
+                                      <UserCheck size={10} />
+                                      360
                                     </button>
                                   )}
                                   {item.disposition && (
@@ -1871,402 +2075,435 @@ export default function DialerPage() {
 
       {/* Main Table Matching Dialer Portal Columns */}
       {activeView === "logs" && (
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
-        <div className="overflow-x-auto max-w-full">
-          <table className="w-full text-left text-xs text-slate-700 whitespace-nowrap">
-            <thead className="bg-[#0b1b36] text-slate-200 text-[11px] font-bold uppercase tracking-wider border-b border-slate-800">
-              <tr>
-                <th className="py-4 px-4 w-12 text-slate-400">SrNo</th>
-                <th className="py-4 px-3.5 text-center">Action</th>
-                <th className="py-4 px-3.5">Log ID</th>
-                <th className="py-4 px-3.5">Dialed Number</th>
-                <th className="py-4 px-3.5">Call Type</th>
-                <th className="py-4 px-3.5 text-center">Status</th>
-                <th className="py-4 px-3.5 text-center">Attempts</th>
-                <th className="py-4 px-3.5">Campaign</th>
-                <th className="py-4 px-3.5">DID No</th>
-                <th className="py-4 px-3.5">Agent (Code & Name)</th>
-                <th className="py-4 px-3.5">CRM Durn</th>
-                <th className="py-4 px-3.5">Call Durn</th>
-                <th className="py-4 px-3.5">Wrapup Durn</th>
-                <th className="py-4 px-3.5">Start Time</th>
-                <th className="py-4 px-3.5">End Time</th>
-                <th className="py-4 px-3.5">Disposition</th>
-                <th className="py-4 px-3.5">Sub Disposition</th>
-                <th className="py-4 px-3.5">Customer Name</th>
-                <th className="py-4 px-3.5">Location</th>
-                <th className="py-4 px-3.5">Remark</th>
-              </tr>
-            </thead>
-
-            <tbody className="divide-y divide-slate-100 font-medium">
-              {loading ? (
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+          <div className="overflow-x-auto max-w-full">
+            <table className="w-full text-left text-xs text-slate-700 whitespace-nowrap">
+              <thead className="bg-[#0b1b36] text-slate-200 text-[11px] font-bold uppercase tracking-wider border-b border-slate-800">
                 <tr>
-                  <td colSpan={20} className="p-16 text-center text-slate-400">
-                    <div className="inline-flex items-center gap-2.5">
-                      <div className="w-5 h-5 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin" />
-                      <span className="font-medium text-slate-600">Fetching live telecom CDR logs from dialer...</span>
-                    </div>
-                  </td>
+                  <th className="py-4 px-4 w-12 text-slate-400">SrNo</th>
+                  <th className="py-4 px-3.5 text-center">Action</th>
+                  <th className="py-4 px-3.5">Log ID</th>
+                  <th className="py-4 px-3.5">Dialed Number</th>
+                  <th className="py-4 px-3.5">Call Type</th>
+                  <th className="py-4 px-3.5 text-center">Status</th>
+                  <th className="py-4 px-3.5 text-center">Attempts</th>
+                  <th className="py-4 px-3.5">Campaign</th>
+                  <th className="py-4 px-3.5">DID No</th>
+                  <th className="py-4 px-3.5">Agent (Code & Name)</th>
+                  <th className="py-4 px-3.5">CRM Durn</th>
+                  <th className="py-4 px-3.5">Call Durn</th>
+                  <th className="py-4 px-3.5">Wrapup Durn</th>
+                  <th className="py-4 px-3.5">Start Time</th>
+                  <th className="py-4 px-3.5">End Time</th>
+                  <th className="py-4 px-3.5">Disposition</th>
+                  <th className="py-4 px-3.5">Sub Disposition</th>
+                  <th className="py-4 px-3.5">Customer Name</th>
+                  <th className="py-4 px-3.5">Location</th>
+                  <th className="py-4 px-3.5">Remark</th>
                 </tr>
-              ) : filteredLogs.length === 0 ? (
-                <tr>
-                  <td colSpan={20} className="p-16 text-center text-slate-400">
-                    <div className="max-w-xs mx-auto">
-                      <div className="w-12 h-12 rounded-2xl bg-slate-50 flex items-center justify-center mx-auto mb-3 text-slate-300">
-                        <PhoneMissed size={24} />
+              </thead>
+
+              <tbody className="divide-y divide-slate-100 font-medium">
+                {loading ? (
+                  <tr>
+                    <td colSpan={20} className="p-16 text-center text-slate-400">
+                      <div className="inline-flex items-center gap-2.5">
+                        <div className="w-5 h-5 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin" />
+                        <span className="font-medium text-slate-600">Fetching live telecom CDR logs from dialer...</span>
                       </div>
-                      <p className="font-bold text-slate-800 text-sm">
-                        No call logs found
-                      </p>
-                      <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                        Try expanding the date range or clearing the filter criteria.
-                      </p>
-                    </div>
-                  </td>
-                </tr>
-              ) : (
-                paginatedLogs.map((log, index) => {
-                  const phone = log.dialed_phone_no || log.phone || "--";
-                  const hasRecording = Boolean(log.Recording_Path);
-                  const isThisAudioPlaying =
-                    activeAudioLog?.log_id === log.log_id && isPlaying;
-                  const isThisActiveAudio =
-                    activeAudioLog?.log_id === log.log_id;
-
-                  const agentCode = log.agent_name || log.extension_no || "";
-                  const agentName = log.employee_code || "";
-
-                  return (
-                    <tr
-                      key={log.log_id || `log-${index}`}
-                      className={`transition ${
-                        isThisActiveAudio
-                          ? "bg-indigo-50/80 border-l-4 border-l-indigo-600"
-                          : "hover:bg-slate-50/80"
-                      }`}
-                    >
-                      {/* SrNo */}
-                      <td className="py-3 px-4 text-slate-400 font-mono text-[11px]">
-                        {(validPage - 1) * pageSize + index + 1}
-                      </td>
-
-                      {/* Action (Audio Player) */}
-                      <td className="py-3 px-3.5 text-center">
-                        {hasRecording ? (
-                          <button
-                            type="button"
-                            onClick={() => handlePlayAudio(log)}
-                            className={`inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-lg border transition active:scale-95 cursor-pointer shadow-2xs ${
-                              isThisActiveAudio
-                                ? "bg-indigo-600 text-white border-indigo-600 shadow-xs shadow-indigo-200"
-                                : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100/80 border-emerald-200/80"
-                            }`}
-                            title="Play Recording"
-                          >
-                            {isThisAudioPlaying ? (
-                              <>
-                                <Pause size={12} className="text-white fill-white" />
-                                <span className="text-[11px]">Pause</span>
-                              </>
-                            ) : (
-                              <>
-                                <Play
-                                  size={12}
-                                  className={
-                                    isThisActiveAudio
-                                      ? "text-white fill-white"
-                                      : "text-emerald-600 fill-emerald-600"
-                                  }
-                                />
-                                <span className="text-[11px]">{isThisActiveAudio ? "Resume" : "Play"}</span>
-                              </>
-                            )}
-                          </button>
-                        ) : (
-                          <span className="text-slate-300 text-xs">--</span>
-                        )}
-                      </td>
-
-                      {/* Log ID */}
-                      <td className="py-3 px-3.5 font-mono text-xs font-semibold text-slate-700">
-                        {log.log_id}
-                      </td>
-
-                      {/* Dialed Number */}
-                      <td className="py-3 px-3.5">
-                        <div className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200/90 px-2.5 py-0.5 rounded-lg">
-                          <span className="font-mono font-bold text-slate-800 text-xs">
-                            {phone}
-                          </span>
-                          {phone !== "--" && (
-                            <button
-                              onClick={() => handleCopyPhone(phone)}
-                              className="text-slate-400 hover:text-indigo-600 transition cursor-pointer"
-                              title="Copy Phone"
-                            >
-                              {copiedPhone === phone ? (
-                                <Check size={11} className="text-emerald-600" />
-                              ) : (
-                                <Copy size={11} />
-                              )}
-                            </button>
-                          )}
+                    </td>
+                  </tr>
+                ) : filteredLogs.length === 0 ? (
+                  <tr>
+                    <td colSpan={20} className="p-16 text-center text-slate-400">
+                      <div className="max-w-xs mx-auto">
+                        <div className="w-12 h-12 rounded-2xl bg-slate-50 flex items-center justify-center mx-auto mb-3 text-slate-300">
+                          <PhoneMissed size={24} />
                         </div>
-                      </td>
+                        <p className="font-bold text-slate-800 text-sm">
+                          No call logs found
+                        </p>
+                        <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+                          Try expanding the date range or clearing the filter criteria.
+                        </p>
+                      </div>
+                    </td>
+                  </tr>
+                ) : (
+                  paginatedLogs.map((log, index) => {
+                    const phone = log.dialed_phone_no || log.phone || "--";
+                    const hasRecording = Boolean(log.Recording_Path);
+                    const isThisAudioPlaying =
+                      activeAudioLog?.log_id === log.log_id && isPlaying;
+                    const isThisActiveAudio =
+                      activeAudioLog?.log_id === log.log_id;
 
-                      {/* Call Type */}
-                      <td className="py-3 px-3.5">
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                            log.CallType === "System Dispose"
-                              ? "bg-slate-100 text-slate-700"
-                              : log.CallType === "Manual" || log.CallType === "Outbound"
-                              ? "bg-blue-50 text-blue-700 border border-blue-100"
-                              : "bg-purple-50 text-purple-700 border border-purple-100"
+                    const agentCode = log.agent_name || log.extension_no || "";
+                    const agentName = log.employee_code || "";
+
+                    return (
+                      <tr
+                        key={log.log_id || `log-${index}`}
+                        className={`transition ${isThisActiveAudio
+                            ? "bg-indigo-50/80 border-l-4 border-l-indigo-600"
+                            : "hover:bg-slate-50/80"
                           }`}
-                        >
-                          {log.CallType || "--"}
-                        </span>
-                      </td>
+                      >
+                        {/* SrNo */}
+                        <td className="py-3 px-4 text-slate-400 font-mono text-[11px]">
+                          {(validPage - 1) * pageSize + index + 1}
+                        </td>
 
-                      {/* Status */}
-                      <td className="py-3 px-3.5 text-center">
-                        <span
-                          className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${
-                            log.Status === "A"
-                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200/60"
-                              : "bg-slate-100 text-slate-600"
-                          }`}
-                        >
-                          {log.Status || "--"}
-                        </span>
-                      </td>
+                        {/* Action (Audio Player + AI Call Intelligence) */}
+                        <td className="py-3 px-3.5 text-center">
+                          {hasRecording ? (
+                            <div className="inline-flex items-center justify-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handlePlayAudio(log)}
+                                className={`inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-lg border transition active:scale-95 cursor-pointer shadow-2xs ${isThisActiveAudio
+                                    ? "bg-indigo-600 text-white border-indigo-600 shadow-xs shadow-indigo-200"
+                                    : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100/80 border-emerald-200/80"
+                                  }`}
+                                title="Play Recording"
+                              >
+                                {isThisAudioPlaying ? (
+                                  <>
+                                    <Pause size={12} className="text-white fill-white" />
+                                    <span className="text-[11px]">Pause</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Play
+                                      size={12}
+                                      className={
+                                        isThisActiveAudio
+                                          ? "text-white fill-white"
+                                          : "text-emerald-600 fill-emerald-600"
+                                      }
+                                    />
+                                    <span className="text-[11px]">{isThisActiveAudio ? "Resume" : "Play"}</span>
+                                  </>
+                                )}
+                              </button>
+                              {(() => {
+                                const badge = log.log_id ? insightsMap[String(log.log_id)] : undefined;
+                                const badgeClass = badge
+                                  ? badge.sentiment === "HOT"
+                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
+                                    : badge.sentiment === "WARM"
+                                      ? "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100"
+                                      : "bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100"
+                                  : "bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100";
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => openAiDrawer(log, phone, "ai")}
+                                    className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded-lg border transition active:scale-95 cursor-pointer ${badgeClass}`}
+                                    title={
+                                      badge
+                                        ? `AI QA ${badge.qaScore}/10 (${badge.sentiment}) - Click to view`
+                                        : "Analyze Call with AI"
+                                    }
+                                  >
+                                    <Sparkles size={11} />
+                                    <span>{badge ? `${badge.qaScore}/10` : "AI"}</span>
+                                  </button>
+                                );
+                              })()}
+                            </div>
+                          ) : (
+                            <span className="text-slate-300 text-xs">--</span>
+                          )}
+                        </td>
 
-                      {/* Attempts */}
-                      <td className="py-3 px-3.5 text-center font-mono font-semibold text-slate-700">
-                        {log.NoOfAttempts || "1"}
-                      </td>
+                        {/* Log ID */}
+                        <td className="py-3 px-3.5 font-mono text-xs font-semibold text-slate-700">
+                          {log.log_id}
+                        </td>
 
-                      {/* Campaign */}
-                      <td className="py-3 px-3.5">
-                        <span className="inline-block px-2 py-0.5 rounded-md bg-indigo-50/80 border border-indigo-100 text-indigo-700 font-semibold text-[11px]">
-                          {log.campaign_name || "--"}
-                        </span>
-                      </td>
-
-                      {/* DID No */}
-                      <td className="py-3 px-3.5 font-mono text-slate-600 font-medium">
-                        {log.DID_No || "--"}
-                      </td>
-
-                      {/* Agent (Code & Name) */}
-                      <td className="py-3 px-3.5">
-                        {agentName || agentCode ? (
-                          <div className="flex flex-col">
-                            <span className="font-bold text-slate-900 text-xs">
-                              {agentName || `Agent ${agentCode}`}
+                        {/* Dialed Number */}
+                        <td className="py-3 px-3.5">
+                          <div className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200/90 px-2.5 py-0.5 rounded-lg">
+                            <span className="font-mono font-bold text-slate-800 text-xs">
+                              {phone}
                             </span>
-                            {agentCode && (
-                              <span className="inline-flex items-center gap-1 text-[10px] text-slate-400 font-mono">
-                                Ext: <strong className="text-slate-600">{agentCode}</strong>
-                              </span>
+                            {phone !== "--" && (
+                              <>
+                                <button
+                                  onClick={() => handleCopyPhone(phone)}
+                                  className="text-slate-400 hover:text-indigo-600 transition cursor-pointer"
+                                  title="Copy Phone"
+                                >
+                                  {copiedPhone === phone ? (
+                                    <Check size={11} className="text-emerald-600" />
+                                  ) : (
+                                    <Copy size={11} />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openAiDrawer(log, phone, "caller360")}
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[10px] font-bold transition cursor-pointer"
+                                  title="Open Caller 360 Profile (Leads + MIS + Drive + AI History)"
+                                >
+                                  <UserCheck size={10} />
+                                  360
+                                </button>
+                              </>
                             )}
                           </div>
-                        ) : (
-                          <span className="text-slate-300 italic">--</span>
-                        )}
-                      </td>
+                        </td>
 
-                      {/* CRM Durn */}
-                      <td className="py-3 px-3.5 font-mono text-xs font-semibold text-slate-700">
-                        {log.crm_duration || "--"}
-                      </td>
-
-                      {/* Call Durn */}
-                      <td className="py-3 px-3.5 font-mono text-xs font-bold text-indigo-700">
-                        {log.call_duration || "--"}
-                      </td>
-
-                      {/* Wrapup Durn */}
-                      <td className="py-3 px-3.5 font-mono text-xs text-slate-500">
-                        {log.Wrapup_Durn || "--"}
-                      </td>
-
-                      {/* Start Time */}
-                      <td className="py-3 px-3.5 text-slate-700 font-medium text-[11px]">
-                        {log.start_time || "--"}
-                      </td>
-
-                      {/* End Time */}
-                      <td className="py-3 px-3.5 text-slate-700 font-medium text-[11px]">
-                        {log.end_time || "--"}
-                      </td>
-
-                      {/* Disposition */}
-                      <td className="py-3 px-3.5">
-                        {log.disposition ? (
-                          <span className="inline-block px-2 py-0.5 rounded-md text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/70">
-                            {log.disposition}
+                        {/* Call Type */}
+                        <td className="py-3 px-3.5">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold ${log.CallType === "System Dispose"
+                                ? "bg-slate-100 text-slate-700"
+                                : log.CallType === "Manual" || log.CallType === "Outbound"
+                                  ? "bg-blue-50 text-blue-700 border border-blue-100"
+                                  : "bg-purple-50 text-purple-700 border border-purple-100"
+                              }`}
+                          >
+                            {log.CallType || "--"}
                           </span>
-                        ) : (
-                          <span className="text-slate-300">--</span>
-                        )}
-                      </td>
+                        </td>
 
-                      {/* Sub Disposition */}
-                      <td className="py-3 px-3.5 text-slate-600 text-xs">
-                        {log.sub_disposition || "--"}
-                      </td>
+                        {/* Status */}
+                        <td className="py-3 px-3.5 text-center">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${log.Status === "A"
+                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200/60"
+                                : "bg-slate-100 text-slate-600"
+                              }`}
+                          >
+                            {log.Status || "--"}
+                          </span>
+                        </td>
 
-                      {/* Customer Name */}
-                      <td className="py-3 px-3.5 font-bold text-slate-900">
-                        {log.Customer_Name || "--"}
-                      </td>
+                        {/* Attempts */}
+                        <td className="py-3 px-3.5 text-center font-mono font-semibold text-slate-700">
+                          {log.NoOfAttempts || "1"}
+                        </td>
 
-                      {/* Location */}
-                      <td className="py-3 px-3.5 text-slate-600">
-                        {log.Location ? (
-                          <div className="flex items-center gap-1 text-xs">
-                            <MapPin size={11} className="text-indigo-400 shrink-0" />
-                            <span>{log.Location}</span>
-                          </div>
-                        ) : (
-                          "--"
-                        )}
-                      </td>
+                        {/* Campaign */}
+                        <td className="py-3 px-3.5">
+                          <span className="inline-block px-2 py-0.5 rounded-md bg-indigo-50/80 border border-indigo-100 text-indigo-700 font-semibold text-[11px]">
+                            {log.campaign_name || "--"}
+                          </span>
+                        </td>
 
-                      {/* Remark */}
-                      <td className="py-3 px-3.5 text-slate-500 text-xs max-w-[200px] truncate" title={log.Remark || ""}>
-                        {log.Remark || "--"}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+                        {/* DID No */}
+                        <td className="py-3 px-3.5 font-mono text-slate-600 font-medium">
+                          {log.DID_No || "--"}
+                        </td>
 
-        {/* Footer with Pagination Controls */}
-        <div className="bg-slate-50/90 p-4 border-t border-slate-200/80 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600 font-medium">
-          <div className="flex flex-wrap items-center gap-3">
-            <span>
-              Showing{" "}
-              <strong className="text-slate-900 font-bold">
-                {filteredLogs.length === 0 ? 0 : (validPage - 1) * pageSize + 1}
-              </strong>{" "}
-              to{" "}
-              <strong className="text-slate-900 font-bold">
-                {Math.min(validPage * pageSize, filteredLogs.length)}
-              </strong>{" "}
-              of{" "}
-              <strong className="text-slate-900 font-bold">
-                {filteredLogs.length}
-              </strong>{" "}
-              call logs
-            </span>
+                        {/* Agent (Code & Name) */}
+                        <td className="py-3 px-3.5">
+                          {agentName || agentCode ? (
+                            <div className="flex flex-col">
+                              <span className="font-bold text-slate-900 text-xs">
+                                {agentName || `Agent ${agentCode}`}
+                              </span>
+                              {agentCode && (
+                                <span className="inline-flex items-center gap-1 text-[10px] text-slate-400 font-mono">
+                                  Ext: <strong className="text-slate-600">{agentCode}</strong>
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-300 italic">--</span>
+                          )}
+                        </td>
 
-            {/* Rows per page selector */}
-            <div className="flex items-center gap-1.5 pl-3 border-l border-slate-200">
-              <span className="text-slate-400 text-[11px]">Rows per page:</span>
-              <select
-                value={pageSize}
-                onChange={(e) => {
-                  setPageSize(Number(e.target.value));
-                  setCurrentPage(1);
-                }}
-                className="bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-700 focus:outline-none focus:border-indigo-500 shadow-2xs cursor-pointer"
-              >
-                <option value={10}>10</option>
-                <option value={20}>20</option>
-                <option value={50}>50</option>
-                <option value={100}>100</option>
-              </select>
-            </div>
+                        {/* CRM Durn */}
+                        <td className="py-3 px-3.5 font-mono text-xs font-semibold text-slate-700">
+                          {log.crm_duration || "--"}
+                        </td>
+
+                        {/* Call Durn */}
+                        <td className="py-3 px-3.5 font-mono text-xs font-bold text-indigo-700">
+                          {log.call_duration || "--"}
+                        </td>
+
+                        {/* Wrapup Durn */}
+                        <td className="py-3 px-3.5 font-mono text-xs text-slate-500">
+                          {log.Wrapup_Durn || "--"}
+                        </td>
+
+                        {/* Start Time */}
+                        <td className="py-3 px-3.5 text-slate-700 font-medium text-[11px]">
+                          {log.start_time || "--"}
+                        </td>
+
+                        {/* End Time */}
+                        <td className="py-3 px-3.5 text-slate-700 font-medium text-[11px]">
+                          {log.end_time || "--"}
+                        </td>
+
+                        {/* Disposition */}
+                        <td className="py-3 px-3.5">
+                          {log.disposition ? (
+                            <span className="inline-block px-2 py-0.5 rounded-md text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/70">
+                              {log.disposition}
+                            </span>
+                          ) : (
+                            <span className="text-slate-300">--</span>
+                          )}
+                        </td>
+
+                        {/* Sub Disposition */}
+                        <td className="py-3 px-3.5 text-slate-600 text-xs">
+                          {log.sub_disposition || "--"}
+                        </td>
+
+                        {/* Customer Name */}
+                        <td className="py-3 px-3.5 font-bold text-slate-900">
+                          {log.Customer_Name || "--"}
+                        </td>
+
+                        {/* Location */}
+                        <td className="py-3 px-3.5 text-slate-600">
+                          {log.Location ? (
+                            <div className="flex items-center gap-1 text-xs">
+                              <MapPin size={11} className="text-indigo-400 shrink-0" />
+                              <span>{log.Location}</span>
+                            </div>
+                          ) : (
+                            "--"
+                          )}
+                        </td>
+
+                        {/* Remark */}
+                        <td className="py-3 px-3.5 text-slate-500 text-xs max-w-[200px] truncate" title={log.Remark || ""}>
+                          {log.Remark || "--"}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
           </div>
 
-          {/* Page Navigation Buttons */}
-          {totalPages > 1 && (
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setCurrentPage(1)}
-                disabled={validPage <= 1 || loading}
-                title="First Page"
-                className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
-              >
-                <ChevronsLeft size={15} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                disabled={validPage <= 1 || loading}
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-semibold hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
-              >
-                <ChevronLeft size={14} />
-                <span>Prev</span>
-              </button>
+          {/* Footer with Pagination Controls */}
+          <div className="bg-slate-50/90 p-4 border-t border-slate-200/80 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600 font-medium">
+            <div className="flex flex-wrap items-center gap-3">
+              <span>
+                Showing{" "}
+                <strong className="text-slate-900 font-bold">
+                  {filteredLogs.length === 0 ? 0 : (validPage - 1) * pageSize + 1}
+                </strong>{" "}
+                to{" "}
+                <strong className="text-slate-900 font-bold">
+                  {Math.min(validPage * pageSize, filteredLogs.length)}
+                </strong>{" "}
+                of{" "}
+                <strong className="text-slate-900 font-bold">
+                  {filteredLogs.length}
+                </strong>{" "}
+                call logs
+              </span>
 
-              {/* Numbered Page Buttons */}
-              <div className="flex items-center gap-1 px-1">
-                {Array.from({ length: totalPages }, (_, i) => i + 1)
-                  .filter((p) => {
-                    if (p === 1 || p === totalPages) return true;
-                    if (Math.abs(p - validPage) <= 1) return true;
-                    return false;
-                  })
-                  .reduce<(number | string)[]>((acc, p, idx, arr) => {
-                    if (idx > 0 && p - (arr[idx - 1] as number) > 1) {
-                      acc.push("...");
-                    }
-                    acc.push(p);
-                    return acc;
-                  }, [])
-                  .map((item, idx) =>
-                    typeof item === "string" ? (
-                      <span key={`dots-${idx}`} className="px-1.5 text-slate-400 font-bold">
-                        ...
-                      </span>
-                    ) : (
-                      <button
-                        key={item}
-                        type="button"
-                        onClick={() => setCurrentPage(item)}
-                        className={`min-w-[30px] h-7 px-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-                          item === validPage
-                            ? "bg-indigo-600 text-white shadow-xs shadow-indigo-100"
-                            : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
-                        }`}
-                      >
-                        {item}
-                      </button>
-                    )
-                  )}
+              {/* Rows per page selector */}
+              <div className="flex items-center gap-1.5 pl-3 border-l border-slate-200">
+                <span className="text-slate-400 text-[11px]">Rows per page:</span>
+                <select
+                  value={pageSize}
+                  onChange={(e) => {
+                    setPageSize(Number(e.target.value));
+                    setCurrentPage(1);
+                  }}
+                  className="bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-700 focus:outline-none focus:border-indigo-500 shadow-2xs cursor-pointer"
+                >
+                  <option value={10}>10</option>
+                  <option value={20}>20</option>
+                  <option value={50}>50</option>
+                  <option value={100}>100</option>
+                </select>
               </div>
-
-              <button
-                type="button"
-                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                disabled={validPage >= totalPages || loading}
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-semibold hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
-              >
-                <span>Next</span>
-                <ChevronRight size={14} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setCurrentPage(totalPages)}
-                disabled={validPage >= totalPages || loading}
-                title="Last Page"
-                className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
-              >
-                <ChevronsRight size={15} />
-              </button>
             </div>
-          )}
+
+            {/* Page Navigation Buttons */}
+            {totalPages > 1 && (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage(1)}
+                  disabled={validPage <= 1 || loading}
+                  title="First Page"
+                  className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
+                >
+                  <ChevronsLeft size={15} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  disabled={validPage <= 1 || loading}
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-semibold hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
+                >
+                  <ChevronLeft size={14} />
+                  <span>Prev</span>
+                </button>
+
+                {/* Numbered Page Buttons */}
+                <div className="flex items-center gap-1 px-1">
+                  {Array.from({ length: totalPages }, (_, i) => i + 1)
+                    .filter((p) => {
+                      if (p === 1 || p === totalPages) return true;
+                      if (Math.abs(p - validPage) <= 1) return true;
+                      return false;
+                    })
+                    .reduce<(number | string)[]>((acc, p, idx, arr) => {
+                      if (idx > 0 && p - (arr[idx - 1] as number) > 1) {
+                        acc.push("...");
+                      }
+                      acc.push(p);
+                      return acc;
+                    }, [])
+                    .map((item, idx) =>
+                      typeof item === "string" ? (
+                        <span key={`dots-${idx}`} className="px-1.5 text-slate-400 font-bold">
+                          ...
+                        </span>
+                      ) : (
+                        <button
+                          key={item}
+                          type="button"
+                          onClick={() => setCurrentPage(item)}
+                          className={`min-w-[30px] h-7 px-2 rounded-lg text-xs font-bold transition cursor-pointer ${item === validPage
+                              ? "bg-indigo-600 text-white shadow-xs shadow-indigo-100"
+                              : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
+                            }`}
+                        >
+                          {item}
+                        </button>
+                      )
+                    )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  disabled={validPage >= totalPages || loading}
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-semibold hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
+                >
+                  <span>Next</span>
+                  <ChevronRight size={14} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage(totalPages)}
+                  disabled={validPage >= totalPages || loading}
+                  title="Last Page"
+                  className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
+                >
+                  <ChevronsRight size={15} />
+                </button>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
       )}
 
       {/* Floating Sticky Bottom Audio Player */}
@@ -2314,15 +2551,29 @@ export default function DialerPage() {
                     key={s}
                     type="button"
                     onClick={() => handleSpeedChange(s)}
-                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded transition cursor-pointer ${
-                      playbackRate === s
+                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded transition cursor-pointer ${playbackRate === s
                         ? "bg-indigo-600 text-white shadow-xs"
                         : "bg-slate-800 text-slate-300 hover:bg-slate-700"
-                    }`}
+                      }`}
                   >
                     {s}x
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={() =>
+                    openAiDrawer(
+                      activeAudioLog,
+                      activeAudioLog.dialed_phone_no || activeAudioLog.phone || "",
+                      "ai",
+                    )
+                  }
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/35 text-indigo-200 text-[11px] font-bold transition cursor-pointer"
+                  title="Analyze Current Call with AI"
+                >
+                  <Sparkles size={12} />
+                  AI Summary
+                </button>
                 {audioBlobUrl && (
                   <a
                     href={audioBlobUrl}
@@ -2378,6 +2629,16 @@ export default function DialerPage() {
           </div>
         </div>
       )}
+
+      <CallIntelligenceDrawer
+        open={drawerOpen}
+        activeTab={drawerTab}
+        onTabChange={setDrawerTab}
+        onClose={() => setDrawerOpen(false)}
+        callLog={drawerLog}
+        phone={drawerPhone}
+        onInsightSaved={handleInsightSaved}
+      />
     </div>
   );
 }

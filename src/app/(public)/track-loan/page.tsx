@@ -48,105 +48,34 @@ function TrackLoanContent() {
     setLoading(true);
     setError(null);
 
-    const isNumericOnly = /^\d+$/.test(query.trim());
-    const isPhone = isNumericOnly && query.trim().length === 10;
-    const isTicket = isNumericOnly && query.trim().length <= 7;
-
     const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
 
     try {
-      let ticketIdToFetch = query.trim();
-      let cachedLead: any = null;
-
-      // 1. If searching by Phone number or non-ticket string, search DB leads
-      if (isPhone || !isTicket) {
-        try {
-          const leadRes = await fetch(`${API_BASE}/leads?search=${encodeURIComponent(query.trim())}`);
-          if (leadRes.ok) {
-            const leadJson = await leadRes.json();
-            const found = leadJson.data?.[0];
-            if (found) {
-              cachedLead = found;
-              if (found.omsTicketId) {
-                ticketIdToFetch = String(found.omsTicketId);
-              }
-            }
-          }
-        } catch (e) {
-          console.warn("Backend phone search failed:", e);
-        }
+      const res = await fetch(
+        `${API_BASE}/leads/public/track?q=${encodeURIComponent(query.trim())}`,
+      );
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(
+          res.status === 429
+            ? "Too many tracking requests. Please wait a minute and try again."
+            : errBody?.message ||
+                `Application #${query.trim()} could not be found. Please check your ticket ID or mobile number.`,
+        );
       }
 
-      // 2. Fetch live OMS detail strictly via cached backend proxy
-      let detailData: any = null;
-      let historyData: any[] = [];
-
-      try {
-        const backendRes = await fetch(`${API_BASE}/leads/oms/detail/${ticketIdToFetch}`);
-        if (backendRes.ok) {
-          const bJson = await backendRes.json();
-          if (bJson?.data) detailData = bJson.data;
-        }
-      } catch (e) {
-        console.warn("Backend OMS detail fetch failed:", e);
-      }
-
-      // 3. Fetch OMS History Timeline strictly via cached backend proxy
-      try {
-        const hBackendRes = await fetch(`${API_BASE}/leads/oms/history/${ticketIdToFetch}`);
-        if (hBackendRes.ok) {
-          const hJson = await hBackendRes.json();
-          if (Array.isArray(hJson?.data)) historyData = hJson.data;
-        }
-      } catch (e) {
-        console.warn("Backend OMS history fetch failed:", e);
-      }
-
-      if (detailData) {
-        const d = detailData;
+      const payload = await res.json();
+      if (payload?.data) {
         setLoanData({
-          ticketId: d.ticketId || ticketIdToFetch,
-          customerName: d.customerName || d.name || cachedLead?.fullName || "Customer",
-          customerContact: d.customerContact || d.contactNo || d.phone || cachedLead?.phone || "",
-          customerEmail: d.customerEmail || d.email || cachedLead?.email || "",
-          applicationAmount: d.applicationAmount || d.amount || cachedLead?.loanAmount || 0,
-          approvedAmount: d.approved_amount || d.approvedAmount || cachedLead?.omsApprovedAmount || null,
-          disbursedAmount: d.disbursed_amount || d.disbursedAmount || cachedLead?.omsDisbursedAmount || null,
-          provider: d.provider || d.bankName || cachedLead?.omsProvider || "Partner Bank",
-          ticketStatus: (d.employeeStatus || d.status || d.ticketStatus || d.loanStatus || cachedLead?.omsTicketStatus || "IN_PROCESS").toUpperCase(),
-          loanType: d.loanType || d.leadType || cachedLead?.loanType || "Loan",
-          tenure: d.applicationTenure || d.tenure || cachedLead?.omsTenure,
-          appliedByName: d.appliedByName || d.agentName || cachedLead?.omsAppliedByName || null,
-          createdAt: d.applicationDate || d.createdAt || d.created_at || d.date || cachedLead?.createdAt
+          ...payload.data,
+          customerEmail: "",
+          appliedByName: null,
         });
-        setTimeline(historyData);
-        setLoading(false);
+        setTimeline(Array.isArray(payload.timeline) ? payload.timeline : []);
         return;
       }
 
-      // 4. Fallback to cachedLead if OMS didn't return detail
-      if (cachedLead) {
-        setLoanData({
-          ticketId: cachedLead.omsTicketId || cachedLead.leadId || ticketIdToFetch,
-          customerName: cachedLead.fullName,
-          customerContact: cachedLead.phone,
-          customerEmail: cachedLead.email,
-          applicationAmount: cachedLead.loanAmount,
-          approvedAmount: cachedLead.omsApprovedAmount || null,
-          disbursedAmount: cachedLead.omsDisbursedAmount || null,
-          provider: cachedLead.omsProvider || cachedLead.leadSource || "Partner Bank",
-          ticketStatus: (cachedLead.omsTicketStatus || cachedLead.status || "IN_PROCESS").toUpperCase(),
-          loanType: cachedLead.loanType || cachedLead.omsLeadType || "Loan",
-          tenure: cachedLead.omsTenure,
-          appliedByName: cachedLead.omsAppliedByName || cachedLead.appliedByName,
-          createdAt: cachedLead.createdAt
-        });
-        setTimeline(historyData.length > 0 ? historyData : (cachedLead.latestTimelineItem ? [cachedLead.latestTimelineItem] : []));
-        setLoading(false);
-        return;
-      }
-
-      throw new Error(`Application #${ticketIdToFetch} could not be found. Please check your ticket ID or mobile number.`);
+      throw new Error(`Application #${query.trim()} could not be found. Please check your ticket ID or mobile number.`);
     } catch (err: any) {
       setError(err.message || "Failed to retrieve application status. Please verify your details.");
       setLoanData(null);

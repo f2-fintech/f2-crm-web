@@ -283,7 +283,7 @@ export default function DashboardClient() {
 
   const userName = user?.firstName ? `${user.firstName} ${user.lastName || ''}`.trim() : effectiveRole || 'User';
 
-  const isStaffRole = !['ADMIN', 'SUPER_ADMIN'].includes(effectiveRole);
+  const isStaffRole = !['ADMIN', 'SUPER_ADMIN', 'SUB_ADMIN'].includes(effectiveRole);
 
   if (isStaffRole) {
     let employeeMetrics: any[] = [];

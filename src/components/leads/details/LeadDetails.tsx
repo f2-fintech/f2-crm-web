@@ -18,6 +18,7 @@ import LeadTimeline from "./LeadTimeline";
 import LeadDocuments from "./LeadDocuments";
 import LeadApplications from "./LeadApplications";
 import LeadFollowUps from "./LeadFollowUps";
+import LeadWhatsAppPanel from "./LeadWhatsAppPanel";
 
 interface Props {
   lead: any;
@@ -96,6 +97,7 @@ export default function LeadDetails({
           >
             <Tab label="Overview" disableRipple />
             <Tab label="Timeline" disableRipple />
+            <Tab label="WhatsApp" disableRipple />
             {/* <Tab label="Documents" disableRipple />
             <Tab label="Applications" disableRipple />
             <Tab label="Follow Ups" disableRipple /> */}
@@ -117,18 +119,24 @@ export default function LeadDetails({
         )}
 
         {tab === 2 && (
-          <LeadDocuments
+          <LeadWhatsAppPanel
             lead={lead}
           />
         )}
 
         {tab === 3 && (
-          <LeadApplications
+          <LeadDocuments
             lead={lead}
           />
         )}
 
         {tab === 4 && (
+          <LeadApplications
+            lead={lead}
+          />
+        )}
+
+        {tab === 5 && (
           <LeadFollowUps
             lead={lead}
           />
