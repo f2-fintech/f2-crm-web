@@ -7,6 +7,8 @@ import {
   Search,
   Trash2,
   KeyRound,
+  Unlock,
+  Lock,
   Users as UsersIcon,
   UserCheck,
   UserX,
@@ -14,8 +16,10 @@ import {
   X,
   Inbox,
 } from "lucide-react";
+import toast from "react-hot-toast";
 
 import api from "@/lib/axios";
+import { useAuth } from "@/hooks/useAuth";
 
 import UserModal from "@/components/users/UserModal";
 import DeleteUserModal from "@/components/users/DeleteUserModal";
@@ -29,6 +33,9 @@ interface IUser {
   phone?: string;
   profileImage?: string;
   isActive: boolean;
+  isLocked?: boolean;
+  lockedUntil?: string | null;
+  loginAttempts?: number;
 
   roleId?: {
     _id: string;
@@ -85,7 +92,10 @@ const avatarColor = (id: string) => {
 };
 
 export default function UsersPage() {
+  const { isSuperAdmin, isAdmin } = useAuth();
+  const canUnlockCooldown = isSuperAdmin || isAdmin;
   const [users, setUsers] = useState<IUser[]>([]);
+  const [unlockingId, setUnlockingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const [page, setPage] = useState(1);
@@ -212,6 +222,44 @@ export default function UsersPage() {
   const handlePassword = (user: IUser) => {
     setSelectedUser(user);
     setOpenPasswordModal(true);
+  };
+
+  const isUserInCooldown = (user: IUser) => {
+    if (!user.isLocked) return false;
+    if (!user.lockedUntil) return true;
+    return new Date(user.lockedUntil).getTime() > Date.now();
+  };
+
+  const formatCooldownRemaining = (lockedUntil?: string | null) => {
+    if (!lockedUntil) return "24h Lock";
+    const diffMs = new Date(lockedUntil).getTime() - Date.now();
+    if (diffMs <= 0) return "Expired";
+    const mins = Math.ceil(diffMs / 60000);
+    const hrs = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    return hrs > 0 ? `${hrs}h ${remMins}m left` : `${remMins}m left`;
+  };
+
+  const handleUnlockCooldown = async (user: IUser) => {
+    if (!canUnlockCooldown) return;
+    const confirmed = window.confirm(
+      `Pass security check and remove 24-hour login cooldown for ${user.firstName} ${user.lastName}?`,
+    );
+    if (!confirmed) return;
+
+    try {
+      setUnlockingId(user._id);
+      await api.patch(`/users/${user._id}/unlock`);
+      toast.success(`Cooldown removed for ${user.firstName} ${user.lastName}`);
+      fetchUsers();
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message || "Failed to remove cooldown";
+      toast.error(msg);
+    } finally {
+      setUnlockingId(null);
+    }
   };
 
   const clearFilters = () => {
@@ -506,24 +554,43 @@ export default function UsersPage() {
                     </td>
 
                     <td className="px-5 py-4 text-center whitespace-nowrap">
-                      {user.isActive ? (
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-success-50 px-2.5 py-0.5 text-xs font-medium text-success-700 dark:bg-success-500/15 dark:text-success-500">
-                          <span className="relative flex h-1.5 w-1.5">
-                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success-500 opacity-60" />
-                            <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-success-500" />
+                      <div className="inline-flex flex-col items-center gap-1">
+                        {user.isActive ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-success-50 px-2.5 py-0.5 text-xs font-medium text-success-700 dark:bg-success-500/15 dark:text-success-500">
+                            <span className="relative flex h-1.5 w-1.5">
+                              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success-500 opacity-60" />
+                              <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-success-500" />
+                            </span>
+                            Active
                           </span>
-                          Active
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-error-50 px-2.5 py-0.5 text-xs font-medium text-error-700 dark:bg-error-500/15 dark:text-error-500">
-                          <span className="h-1.5 w-1.5 rounded-full bg-error-500" />
-                          Inactive
-                        </span>
-                      )}
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-error-50 px-2.5 py-0.5 text-xs font-medium text-error-700 dark:bg-error-500/15 dark:text-error-500">
+                            <span className="h-1.5 w-1.5 rounded-full bg-error-500" />
+                            Inactive
+                          </span>
+                        )}
+                        {isUserInCooldown(user) && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-warning-50 border border-warning-200 px-2 py-0.5 text-[10px] font-bold text-warning-700">
+                            <Lock size={10} />
+                            Cooldown ({formatCooldownRemaining(user.lockedUntil)})
+                          </span>
+                        )}
+                      </div>
                     </td>
 
                     <td className="px-5 py-4">
                       <div className="flex items-center justify-center gap-2 opacity-80 transition group-hover:opacity-100">
+                        {canUnlockCooldown && isUserInCooldown(user) && (
+                          <button
+                            onClick={() => handleUnlockCooldown(user)}
+                            disabled={unlockingId === user._id}
+                            title="Pass Check & Remove 24h Cooldown (Admin Only)"
+                            className="inline-flex h-9 items-center gap-1 rounded-lg border border-warning-300 bg-warning-50 px-2.5 text-xs font-bold text-warning-700 transition hover:bg-warning-100 disabled:opacity-50 cursor-pointer"
+                          >
+                            <Unlock size={14} />
+                            Unlock
+                          </button>
+                        )}
                         <button
                           onClick={() => handleEdit(user)}
                           title="Edit User"

@@ -8,9 +8,13 @@ import {
   ChevronDown, ChevronRight, ChevronLeft, ChevronsLeft, ChevronsRight,
   BarChart2, RefreshCw, AlertCircle, X, Flame, Phone, MessageCircle,
   Copy, Check, Sparkles, Filter, ExternalLink, UserCheck,
-  History, Calendar, ArrowUpDown
+  History, Calendar, ArrowUpDown, Zap
 } from "lucide-react";
 import api from "@/lib/axios";
+import { useAuth } from "@/hooks/useAuth";
+import QuickCallDispositionModal, {
+  QuickCallTarget,
+} from "@/components/dialer/QuickCallDispositionModal";
 
 const Chart = dynamic(() => import("react-apexcharts"), { ssr: false });
 
@@ -214,6 +218,14 @@ function mapSheetRowsForTable(rawPage: RawNotionPagePayload | null | undefined):
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 export default function NotionAdminDashboard() {
+  const { user, isAdmin, isSuperAdmin, isSubAdmin } = useAuth();
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+  const isGlobalAdmin = mounted && (isAdmin || isSuperAdmin || isSubAdmin);
+  const userCacheKey = `${CACHE_KEY}_${user?._id || user?.id || (isGlobalAdmin ? "admin" : "staff")}`;
+  const [quickCallTarget, setQuickCallTarget] = useState<QuickCallTarget | null>(null);
   const [pages, setPages] = useState<SheetPage[]>([]);
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -277,9 +289,9 @@ export default function NotionAdminDashboard() {
         try {
           const serialized = JSON.stringify(list);
           if (serialized.length < 2_000_000) {
-            localStorage.setItem(CACHE_KEY, serialized);
+            localStorage.setItem(userCacheKey, serialized);
           } else {
-            localStorage.removeItem(CACHE_KEY);
+            localStorage.removeItem(userCacheKey);
           }
         } catch (_) { }
       }, 0);
@@ -294,8 +306,9 @@ export default function NotionAdminDashboard() {
   };
 
   useEffect(() => {
+    sheetRowsCache.clear();
     try {
-      const cached = localStorage.getItem(CACHE_KEY);
+      const cached = localStorage.getItem(userCacheKey);
       if (cached) {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -305,7 +318,7 @@ export default function NotionAdminDashboard() {
       }
     } catch (_) { }
     fetchData();
-  }, []);
+  }, [userCacheKey]);
 
   const fetchAssignmentLogs = React.useCallback(async () => {
     setLoadingLogs(true);
@@ -348,8 +361,10 @@ export default function NotionAdminDashboard() {
   ]);
 
   useEffect(() => {
-    fetchAssignmentLogs();
-  }, [fetchAssignmentLogs]);
+    if (isGlobalAdmin) {
+      fetchAssignmentLogs();
+    }
+  }, [fetchAssignmentLogs, isGlobalAdmin]);
 
   const handleCopy = (phone: string) => {
     if (!phone) return;
@@ -799,16 +814,31 @@ export default function NotionAdminDashboard() {
             <LayoutDashboard size={20} />
           </div>
           <div>
-            <h1 className="text-xl font-black text-slate-900">Notion Master Remarks</h1>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-xl font-black text-slate-900">
+                {isGlobalAdmin
+                  ? "Notion Master Remarks"
+                  : analytics.callerStats.length > 1
+                    ? "Team Hierarchy Remarks"
+                    : "My Remarks & Assigned Leads"}
+              </h1>
+              {!isGlobalAdmin && (
+                <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10.5px] font-bold">
+                  {analytics.callerStats.length > 1 ? "Hierarchy Scope" : "Personal Scope"}
+                </span>
+              )}
+            </div>
             <p className="text-xs text-slate-400 font-medium">
-              {pages.length} active sheets · {analytics.totalLeads.toLocaleString()} total leads · {analytics.allRemarks.length.toLocaleString()} remarks worked
+              {pages.length} {isGlobalAdmin ? "active sheets" : "assigned sheets"} · {analytics.totalLeads.toLocaleString()} total leads · {analytics.allRemarks.length.toLocaleString()} remarks worked
             </p>
           </div>
         </div>
         <button
           onClick={() => {
             fetchData(true);
-            fetchAssignmentLogs();
+            if (isGlobalAdmin) {
+              fetchAssignmentLogs();
+            }
           }}
           disabled={isRefreshing}
           className="flex items-center gap-2 text-xs font-bold text-slate-600 hover:text-indigo-600 transition-colors bg-slate-50 hover:bg-indigo-50 px-4 py-2 rounded-xl border border-slate-200 hover:border-indigo-200 shadow-2xs disabled:opacity-60"
@@ -842,13 +872,16 @@ export default function NotionAdminDashboard() {
 
         {/* ── Tab Nav ── */}
         <div className="flex flex-wrap gap-1 bg-slate-200/70 p-1 rounded-xl w-fit">
-          {(["overview", "sheets", "remarks", "logs"] as const).map(tab => (
+          {(isGlobalAdmin
+            ? (["overview", "sheets", "remarks", "logs"] as const)
+            : (["overview", "sheets", "remarks"] as const)
+          ).map(tab => (
             <button
               key={tab}
               onClick={() => setActiveTab(tab)}
               className={`px-5 py-2 rounded-lg text-xs font-bold transition-all capitalize ${activeTab === tab
-                  ? "bg-white text-indigo-700 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
+                ? "bg-white text-indigo-700 shadow-sm"
+                : "text-slate-600 hover:text-slate-900"
                 }`}
             >
               {tab === "overview" && <><BarChart2 size={13} className="inline mr-1.5 mb-0.5" />Overview</>}
@@ -889,13 +922,55 @@ export default function NotionAdminDashboard() {
               )}
             </div>
             <div className="lg:col-span-3 bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
-              <h3 className="font-bold text-slate-800 mb-4 flex items-center gap-2">
-                <Users size={18} className="text-blue-500" /> Movement by Team
-              </h3>
-              {teamNames.length > 0 ? (
-                <Chart options={barOptions} series={barSeries} type="bar" width="100%" height={300} />
+              {isGlobalAdmin || teamNames.length > 1 ? (
+                <>
+                  <h3 className="font-bold text-slate-800 mb-4 flex items-center gap-2">
+                    <Users size={18} className="text-blue-500" /> Movement by Team
+                  </h3>
+                  {teamNames.length > 0 ? (
+                    <Chart options={barOptions} series={barSeries} type="bar" width="100%" height={300} />
+                  ) : (
+                    <EmptyState />
+                  )}
+                </>
               ) : (
-                <EmptyState />
+                <>
+                  <h3 className="font-bold text-slate-800 mb-4 flex items-center gap-2">
+                    <FileSpreadsheet size={18} className="text-blue-500" /> Sheet-wise Completion
+                  </h3>
+                  {pages.length === 0 ? (
+                    <EmptyState message="No assigned sheets found in your hierarchy" />
+                  ) : (
+                    <div className="space-y-3 max-h-[290px] overflow-y-auto pr-1">
+                      {pages.slice(0, 8).map((p) => {
+                        const total = Number(p.totalRows) || 0;
+                        const filled = Number(p.remarksFilled) || 0;
+                        const pct = total > 0 ? Math.min(100, Math.round((filled / total) * 100)) : 0;
+                        return (
+                          <div key={p._id} className="rounded-xl border border-slate-200/80 p-3 bg-slate-50/50 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="font-bold text-slate-800 truncate">{p.title}</span>
+                              <span className="font-semibold text-indigo-700 shrink-0">
+                                {filled}/{total} ({pct}%)
+                              </span>
+                            </div>
+                            <div className="h-2 w-full rounded-full bg-slate-200 overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${pct >= 75 ? "bg-emerald-500" : pct >= 35 ? "bg-indigo-500" : "bg-amber-500"}`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                            {analytics.callerStats.length > 1 && (
+                              <div className="text-[10.5px] text-slate-500 font-medium">
+                                Owner: {p.assignedTo}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -920,48 +995,52 @@ export default function NotionAdminDashboard() {
                     className="w-full pl-9 pr-4 py-2 rounded-xl border border-slate-200 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-indigo-400 bg-slate-50"
                   />
                 </div>
-                <div className="flex gap-1.5 flex-wrap">
-                  <FilterPill
-                    label="All Teams"
-                    active={selectedTeam === "All"}
-                    onClick={() => {
-                      setSelectedTeam("All");
-                      setSheetsPage(1);
-                    }}
-                  />
-                  {analytics.teams.map(t => (
+                {(isGlobalAdmin || analytics.teams.length > 1) && (
+                  <div className="flex gap-1.5 flex-wrap">
                     <FilterPill
-                      key={t}
-                      label={t}
-                      active={selectedTeam === t}
+                      label="All Teams"
+                      active={selectedTeam === "All"}
                       onClick={() => {
-                        setSelectedTeam(t);
+                        setSelectedTeam("All");
                         setSheetsPage(1);
                       }}
                     />
-                  ))}
-                </div>
+                    {analytics.teams.map(t => (
+                      <FilterPill
+                        key={t}
+                        label={t}
+                        active={selectedTeam === t}
+                        onClick={() => {
+                          setSelectedTeam(t);
+                          setSheetsPage(1);
+                        }}
+                      />
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5 pt-2.5 border-t border-slate-100 text-xs">
                 <span className="text-slate-500 font-semibold flex items-center gap-1">
-                  <UserCheck size={13} /> User / Date / Order:
+                  <UserCheck size={13} /> {(isGlobalAdmin || sheetUserOptions.length > 1) ? "User / Date / Order:" : "Date / Order:"}
                 </span>
-                <select
-                  value={selectedSheetUser}
-                  onChange={(e) => {
-                    setSelectedSheetUser(e.target.value);
-                    setSheetsPage(1);
-                  }}
-                  className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-400"
-                >
-                  <option value="All">All Users</option>
-                  {sheetUserOptions.map((u) => (
-                    <option key={u} value={u}>
-                      {u}
-                    </option>
-                  ))}
-                </select>
+                {(isGlobalAdmin || sheetUserOptions.length > 1) && (
+                  <select
+                    value={selectedSheetUser}
+                    onChange={(e) => {
+                      setSelectedSheetUser(e.target.value);
+                      setSheetsPage(1);
+                    }}
+                    className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-400"
+                  >
+                    <option value="All">All Users</option>
+                    {sheetUserOptions.map((u) => (
+                      <option key={u} value={u}>
+                        {u}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <div className="flex items-center gap-1.5">
                   <span className="text-slate-400 font-semibold">From</span>
                   <input
@@ -1159,8 +1238,8 @@ export default function NotionAdminDashboard() {
                               type="button"
                               onClick={() => setSheetsPage(p)}
                               className={`w-7 h-7 rounded-lg text-xs font-bold transition ${p === currentSheetsPage
-                                  ? "bg-indigo-600 text-white shadow-sm"
-                                  : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
+                                ? "bg-indigo-600 text-white shadow-sm"
+                                : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
                                 }`}
                             >
                               {p}
@@ -1196,7 +1275,7 @@ export default function NotionAdminDashboard() {
         {activeTab === "remarks" && (
           <div className="space-y-4">
             {/* Top Action Summary Banner */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className={`grid grid-cols-2 ${isGlobalAdmin || analytics.callerStats.length > 1 ? "md:grid-cols-4" : "md:grid-cols-3"} gap-3`}>
               <div className="bg-gradient-to-br from-emerald-500/10 via-emerald-500/5 to-white p-4 rounded-2xl border border-emerald-200 shadow-2xs flex items-center justify-between">
                 <div>
                   <p className="text-[11px] font-bold text-emerald-700 uppercase tracking-wider flex items-center gap-1">
@@ -1236,31 +1315,35 @@ export default function NotionAdminDashboard() {
                 </div>
               </div>
 
-              <div className="bg-gradient-to-br from-indigo-500/10 via-indigo-500/5 to-white p-4 rounded-2xl border border-indigo-200 shadow-2xs flex items-center justify-between">
-                <div>
-                  <p className="text-[11px] font-bold text-indigo-700 uppercase tracking-wider flex items-center gap-1">
-                    <UserCheck size={13} className="text-indigo-600" /> Active Callers
-                  </p>
-                  <p className="text-2xl font-black text-slate-900 mt-1">{analytics.callerStats.length}</p>
-                  <p className="text-[10.5px] text-slate-400 font-medium">Telecallers working</p>
+              {(isGlobalAdmin || analytics.callerStats.length > 1) && (
+                <div className="bg-gradient-to-br from-indigo-500/10 via-indigo-500/5 to-white p-4 rounded-2xl border border-indigo-200 shadow-2xs flex items-center justify-between">
+                  <div>
+                    <p className="text-[11px] font-bold text-indigo-700 uppercase tracking-wider flex items-center gap-1">
+                      <UserCheck size={13} className="text-indigo-600" /> {isGlobalAdmin ? "Active Callers" : "Team Members"}
+                    </p>
+                    <p className="text-2xl font-black text-slate-900 mt-1">{analytics.callerStats.length}</p>
+                    <p className="text-[10.5px] text-slate-400 font-medium">
+                      {isGlobalAdmin ? "Telecallers working" : "In your reporting tree"}
+                    </p>
+                  </div>
+                  <div className="bg-indigo-600 text-white p-2.5 rounded-xl shadow-xs">
+                    <UserCheck size={20} />
+                  </div>
                 </div>
-                <div className="bg-indigo-600 text-white p-2.5 rounded-xl shadow-xs">
-                  <UserCheck size={20} />
-                </div>
-              </div>
+              )}
             </div>
 
-            {/* Telecaller Activity Filter Strip */}
-            {analytics.callerStats.length > 0 && (
+            {/* Telecaller / Hierarchy Member Activity Filter Strip */}
+            {(isGlobalAdmin || analytics.callerStats.length > 1) && analytics.callerStats.length > 0 && (
               <div className="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm flex items-center gap-2 overflow-x-auto text-xs">
                 <span className="font-bold text-slate-400 uppercase text-[10px] tracking-wider whitespace-nowrap pl-1">
-                  Telecaller:
+                  {isGlobalAdmin ? "Telecaller:" : "Team Member:"}
                 </span>
                 <button
                   onClick={() => { setCallerFilter("All"); setRemarksPage(1); }}
                   className={`px-3 py-1 rounded-xl font-bold transition-all whitespace-nowrap ${callerFilter === "All"
-                      ? "bg-slate-900 text-white shadow-xs"
-                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    ? "bg-slate-900 text-white shadow-xs"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                     }`}
                 >
                   All ({analytics.allRemarks.length})
@@ -1273,8 +1356,8 @@ export default function NotionAdminDashboard() {
                       setRemarksPage(1);
                     }}
                     className={`px-3 py-1 rounded-xl font-semibold transition-all whitespace-nowrap flex items-center gap-1.5 border ${callerFilter === caller.name
-                        ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
-                        : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                      ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                      : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
                       }`}
                   >
                     <span>{caller.name}</span>
@@ -1393,10 +1476,10 @@ export default function NotionAdminDashboard() {
                       <div
                         key={r.id}
                         className={`px-6 py-4 hover:bg-slate-50/80 transition-colors ${isHot
-                            ? "border-l-4 border-emerald-500 bg-emerald-50/15"
-                            : isFollow
-                              ? "border-l-4 border-amber-500 bg-amber-50/15"
-                              : "border-l-4 border-slate-200"
+                          ? "border-l-4 border-emerald-500 bg-emerald-50/15"
+                          : isFollow
+                            ? "border-l-4 border-amber-500 bg-amber-50/15"
+                            : "border-l-4 border-slate-200"
                           }`}
                       >
                         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -1405,10 +1488,10 @@ export default function NotionAdminDashboard() {
                             {/* Initials Avatar */}
                             <div
                               className={`w-10 h-10 rounded-xl flex items-center justify-center font-black text-xs flex-shrink-0 shadow-2xs ${isHot
-                                  ? "bg-emerald-600 text-white"
-                                  : isFollow
-                                    ? "bg-amber-500 text-white"
-                                    : "bg-slate-200 text-slate-700"
+                                ? "bg-emerald-600 text-white"
+                                : isFollow
+                                  ? "bg-amber-500 text-white"
+                                  : "bg-slate-200 text-slate-700"
                                 }`}
                             >
                               {initials}
@@ -1423,10 +1506,10 @@ export default function NotionAdminDashboard() {
                                 {r.disposition && (
                                   <span
                                     className={`text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full border ${isHot
-                                        ? "bg-emerald-100 text-emerald-800 border-emerald-300"
-                                        : isFollow
-                                          ? "bg-amber-100 text-amber-800 border-amber-300"
-                                          : "bg-slate-100 text-slate-700 border-slate-200"
+                                      ? "bg-emerald-100 text-emerald-800 border-emerald-300"
+                                      : isFollow
+                                        ? "bg-amber-100 text-amber-800 border-amber-300"
+                                        : "bg-slate-100 text-slate-700 border-slate-200"
                                       }`}
                                   >
                                     {isHot ? "🔥 " : isFollow ? "⏰ " : ""}
@@ -1482,6 +1565,23 @@ export default function NotionAdminDashboard() {
                                   <Phone size={13} />
                                   <span>Call</span>
                                 </a>
+
+                                {/* Quick Call + Dispose */}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setQuickCallTarget({
+                                      phone: r.cleanPhone,
+                                      customerName: r.lead,
+                                      source: "NOTION_REMARKS",
+                                    })
+                                  }
+                                  title="Click-to-Call + 1-Click Disposition & Caller 360"
+                                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-600 hover:text-white border border-indigo-200 text-xs font-bold transition-all shadow-2xs cursor-pointer"
+                                >
+                                  <Zap size={13} />
+                                  <span>Dispose</span>
+                                </button>
 
                                 {/* WhatsApp Action */}
                                 <a
@@ -1579,8 +1679,8 @@ export default function NotionAdminDashboard() {
                           <button
                             onClick={() => setRemarksPage(p)}
                             className={`w-7 h-7 rounded-lg text-xs font-bold transition ${p === currentActionPage
-                                ? "bg-indigo-600 text-white shadow-xs"
-                                : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-100"
+                              ? "bg-indigo-600 text-white shadow-xs"
+                              : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-100"
                               }`}
                           >
                             {p}
@@ -1868,8 +1968,8 @@ export default function NotionAdminDashboard() {
                           <td className="px-5 py-3.5 whitespace-nowrap">
                             <span
                               className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${log.eventType === "Reassigned"
-                                  ? "bg-blue-50 text-blue-700 border-blue-200"
-                                  : "bg-indigo-50 text-indigo-700 border-indigo-200"
+                                ? "bg-blue-50 text-blue-700 border-blue-200"
+                                : "bg-indigo-50 text-indigo-700 border-indigo-200"
                                 }`}
                             >
                               {log.eventType}
@@ -1950,6 +2050,11 @@ export default function NotionAdminDashboard() {
           </div>
         )}
       </div>
+
+      <QuickCallDispositionModal
+        target={quickCallTarget}
+        onClose={() => setQuickCallTarget(null)}
+      />
     </div>
   );
 }
@@ -2044,10 +2149,10 @@ function SheetRowTable({
                     <th
                       key={col}
                       className={`px-4 py-3 font-bold text-xs uppercase tracking-wider whitespace-nowrap ${isRemark
-                          ? "text-indigo-600"
-                          : isDisp
-                            ? "text-purple-600"
-                            : "text-slate-500"
+                        ? "text-indigo-600"
+                        : isDisp
+                          ? "text-purple-600"
+                          : "text-slate-500"
                         }`}
                     >
                       {isRemark ? "💬 " : isDisp ? "📌 " : ""}

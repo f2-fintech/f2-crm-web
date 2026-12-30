@@ -1,8 +1,11 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import LeadRowActions from "./LeadRowActions";
-import { Building, Phone, User, Activity, Calendar, FileText } from "lucide-react";
+import QuickCallDispositionModal, {
+  QuickCallTarget,
+} from "@/components/dialer/QuickCallDispositionModal";
+import { Building, Phone, PhoneCall, User, Activity, Calendar, FileText } from "lucide-react";
 
 interface LeadTableProps {
   rows: any[];
@@ -41,6 +44,8 @@ export default function LeadTable({
   onStatusChange,
   isDoctorView,
 }: LeadTableProps) {
+  const [quickCallTarget, setQuickCallTarget] = useState<QuickCallTarget | null>(null);
+
   return (
     <div className="w-full bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden font-sans">
       <div className="overflow-x-auto">
@@ -198,6 +203,25 @@ export default function LeadTable({
                           <div className="font-extrabold text-gray-900 mb-0.5 uppercase tracking-tight">{displayName}</div>
                           <div className="flex items-center gap-2 text-xs font-semibold text-gray-500">
                             <span className="flex items-center gap-1"><Phone size={12}/> {row.phone}</span>
+                            {row.phone && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setQuickCallTarget({
+                                    phone: String(row.phone),
+                                    customerName: displayName,
+                                    leadMongoId: row._id,
+                                    leadId: row.leadId,
+                                    source: "LEADS_TABLE",
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 text-[10px] font-bold transition cursor-pointer"
+                                title="Click-to-Call & Log Disposition"
+                              >
+                                <PhoneCall size={10} />
+                                Call
+                              </button>
+                            )}
                             <span className="text-gray-300">•</span>
                             <span className="flex items-center gap-1"><Building size={12} className="text-gray-400" /> {row.city || "Unknown City"}</span>
                             {row.assignedTo?.firstName && (
@@ -302,6 +326,11 @@ export default function LeadTable({
           </tbody>
         </table>
       </div>
+
+      <QuickCallDispositionModal
+        target={quickCallTarget}
+        onClose={() => setQuickCallTarget(null)}
+      />
     </div>
   );
 }

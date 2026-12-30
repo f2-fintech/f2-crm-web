@@ -166,7 +166,7 @@ export default function NotionPagesClientPage() {
 
   const isAdmin = useMemo(() => {
     const r = role?.toUpperCase();
-    return r === "SUPER_ADMIN" || r === "ADMIN";
+    return r === "SUPER_ADMIN" || r === "ADMIN" || r === "SUB_ADMIN";
   }, [role]);
 
   const handleUpdateColumnName = async (colKey: string, newName: string) => {

@@ -9,11 +9,31 @@ const ReactApexChart = dynamic(
 
 interface MonthlyLeadChartProps {
   data?: number[];
+  categories?: string[];
 }
 
 export default function MonthlyLeadChart({
   data = [],
+  categories,
 }: MonthlyLeadChartProps) {
+  const safeCategories =
+    Array.isArray(categories) && categories.length > 0
+      ? categories
+      : [
+          "Jan",
+          "Feb",
+          "Mar",
+          "Apr",
+          "May",
+          "Jun",
+          "Jul",
+          "Aug",
+          "Sep",
+          "Oct",
+          "Nov",
+          "Dec",
+        ];
+
   const series = [
     {
       name: "Leads",
@@ -37,6 +57,11 @@ export default function MonthlyLeadChart({
       width: 3,
     },
 
+    markers: {
+      size: safeCategories.length <= 2 ? 6 : 0,
+      hover: { size: 7 },
+    },
+
     fill: {
       type: "gradient",
       gradient: {
@@ -58,20 +83,7 @@ export default function MonthlyLeadChart({
     },
 
     xaxis: {
-      categories: [
-        "Jan",
-        "Feb",
-        "Mar",
-        "Apr",
-        "May",
-        "Jun",
-        "Jul",
-        "Aug",
-        "Sep",
-        "Oct",
-        "Nov",
-        "Dec",
-      ],
+      categories: safeCategories,
     },
 
     yaxis: {

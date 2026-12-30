@@ -41,6 +41,8 @@ interface LeadToolbarProps {
   onSyncOms?: () => void;
 
   activeFilterCount?: number;
+
+  canExport?: boolean;
 }
 
 export default function LeadToolbar({
@@ -53,6 +55,7 @@ export default function LeadToolbar({
   onBulkUpload,
   onSyncOms,
   activeFilterCount = 0,
+  canExport = false,
 }: LeadToolbarProps) {
   return (
     <Stack
@@ -133,17 +136,17 @@ export default function LeadToolbar({
           </IconButton>
         </Tooltip>
 
-        {/* <Button
-          variant="outlined"
-          startIcon={
-            <Download />
-          }
-          onClick={
-            onExport
-          }
-        >
-          Export
-        </Button> */}
+        {canExport && (
+          <Button
+            variant="outlined"
+            size="small"
+            startIcon={<Download />}
+            onClick={onExport}
+            sx={{ textTransform: "none", fontWeight: 600 }}
+          >
+            Export CSV
+          </Button>
+        )}
 
         {/* <Button
           variant="outlined"

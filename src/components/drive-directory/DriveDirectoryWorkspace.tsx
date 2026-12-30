@@ -24,6 +24,7 @@ import {
   BookOpen,
   Ticket,
   Database,
+  Landmark,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { dirFetch } from "@/utils/driveDirectoryApi";
@@ -55,6 +56,7 @@ import { MisView } from "./MisView";
 import { MisDashboardView } from "./MisDashboardView";
 import { MisSearchBookView } from "./MisSearchBookView";
 import { F2TicketsApiView } from "./F2TicketsApiView";
+import DisbursementMappingView from "./DisbursementMappingView";
 
 export type DirectoryTab =
   | "dashboard"
@@ -77,6 +79,7 @@ type TopSection =
   | "batch"
   | "browse"
   | "source-finder"
+  | "disbursement-mapping"
   | "duplicates"
   | "ops";
 
@@ -632,6 +635,18 @@ export function DriveDirectoryWorkspace() {
                 <Compass size={15} />
                 <span>Source Finder</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setSection("disbursement-mapping")}
+                className={`flex items-center gap-2 px-5 py-3.5 text-xs font-bold border-b-2 whitespace-nowrap transition cursor-pointer ${
+                  section === "disbursement-mapping"
+                    ? "border-blue-600 text-blue-600"
+                    : "border-transparent text-gray-500 hover:text-gray-800"
+                }`}
+              >
+                <Landmark size={15} />
+                <span>Disbursement Mapping</span>
+              </button>
 
               <button
                 type="button"
@@ -908,6 +923,13 @@ export function DriveDirectoryWorkspace() {
                     setPreviewTarget({ fileId, sheetName })
                   }
                   onLookupCustomer={handleLookupCustomer}
+                />
+              )}
+              {section === "disbursement-mapping" && (
+                <DisbursementMappingView
+                  onPreviewSheet={(fileId, sheetName) =>
+                    setPreviewTarget({ fileId, sheetName: sheetName || "" })
+                  }
                 />
               )}
 

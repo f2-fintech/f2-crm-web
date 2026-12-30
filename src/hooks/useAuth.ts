@@ -55,6 +55,7 @@ export const useAuth = () => {
     isLoading,
     isSuperAdmin: role === ROLES.SUPER_ADMIN,
     isAdmin: role === ROLES.ADMIN,
+    isSubAdmin: role === ROLES.SUB_ADMIN,
     isManager: role === ROLES.MANAGER,
     isTeamLeader: role === ROLES.TEAM_LEADER,
     isEmployee: role === ROLES.EMPLOYEE,
