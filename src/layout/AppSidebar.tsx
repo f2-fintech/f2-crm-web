@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useSidebar } from "../context/SidebarContext";
 import { useAuth } from "../hooks/useAuth";
 import { hasPermission } from "../config/roles";
+import { isNewYear2027Active } from "../config/celebrations";
 import {
   ChevronDownIcon,
   GroupIcon,
@@ -129,6 +130,7 @@ const AppSidebar: React.FC = () => {
     () => true,
     () => false,
   );
+  const showNyFlag = isMounted && isNewYear2027Active();
 
   const [subMenuHeight, setSubMenuHeight] = useState<Record<string, number>>(
     {},
@@ -380,9 +382,42 @@ const AppSidebar: React.FC = () => {
       <div
         className={`flex shrink-0 items-center justify-between pt-5 pb-5 border-b border-slate-800/60 mb-2 transition-all duration-300 ${!showLabels ? "lg:justify-center px-0" : "px-2"}`}
       >
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-violet-500 font-extrabold text-white shadow-md shadow-indigo-500/25 ring-1 ring-white/20">
+        <div
+          onClick={() => {
+            if (showNyFlag) {
+              window.dispatchEvent(new Event("trigger-ny-2027"));
+            }
+          }}
+          title={showNyFlag ? "Happy New Year 2027 — Click to Celebrate" : undefined}
+          className={`flex items-center gap-3 ${showNyFlag ? "cursor-pointer group" : ""}`}
+        >
+          <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-violet-500 font-extrabold text-white shadow-md shadow-indigo-500/25 ring-1 ring-white/20">
             <span className="text-sm font-black tracking-wider">F2</span>
+            {showNyFlag && (
+              <svg
+                viewBox="0 0 36 36"
+                aria-hidden="true"
+                className="ny-balloon-bob pointer-events-none absolute -top-3.5 -right-2.5 h-6.5 w-6.5 drop-shadow-[0_2px_4px_rgba(0,0,0,0.45)]"
+              >
+                <g transform="rotate(18 18 20)">
+                  {/* Party Hat Cone */}
+                  <polygon
+                    points="18,4 8,27 28,27"
+                    fill="#F59E0B"
+                    stroke="#FEF08A"
+                    strokeWidth="1.3"
+                    strokeLinejoin="round"
+                  />
+                  {/* Festive Diagonal Stripes */}
+                  <path d="M13 16 L23 19" stroke="#4F46E5" strokeWidth="2.4" strokeLinecap="round" />
+                  <path d="M10.5 22 L25.5 24" stroke="#14B8A6" strokeWidth="2.2" strokeLinecap="round" />
+                  {/* Golden Brim */}
+                  <rect x="6.5" y="25.5" width="23" height="3.8" rx="1.9" fill="#FDE047" />
+                  {/* Fluffy Pom-Pom on Tip */}
+                  <circle cx="18" cy="4.2" r="3" fill="#FFFBEB" stroke="#FACC15" strokeWidth="1" />
+                </g>
+              </svg>
+            )}
           </div>
           {showLabels && (
             <div className="flex flex-col overflow-hidden whitespace-nowrap transition-opacity duration-300">

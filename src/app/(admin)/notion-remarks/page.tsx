@@ -262,6 +262,26 @@ export default function NotionAdminDashboard() {
   const [remarksPerPage, setRemarksPerPage] = useState(20);
   const [copiedPhone, setCopiedPhone] = useState<string | null>(null);
 
+  const [remarksReady, setRemarksReady] = useState(false);
+
+  const fetchRemarksChunk = async (pageNum: number, attempt = 0): Promise<unknown> => {
+    try {
+      const res = await api.get("/notion-pages/admin/remarks", {
+        params: { page: pageNum, limit: 50 },
+        timeout: 55000,
+      });
+      return res.data;
+    } catch (err: unknown) {
+      const errObj = err as { response?: unknown; code?: string };
+      const isTransient = !errObj?.response || errObj?.code === "ECONNABORTED";
+      if (isTransient && attempt < 1) {
+        await new Promise((r) => setTimeout(r, 1500));
+        return fetchRemarksChunk(pageNum, attempt + 1);
+      }
+      throw err;
+    }
+  };
+
   const fetchData = async (isManual: boolean | unknown = false) => {
     try {
       if (isManual === true) {
@@ -269,9 +289,41 @@ export default function NotionAdminDashboard() {
         sheetRowsCache.clear();
       }
       setError(null);
-      const res = await api.get("/notion-pages/admin/remarks", { timeout: 120000 });
-      const raw = res.data;
-      const list = Array.isArray(raw) ? raw : (raw?.data || []);
+
+      const firstRaw = (await fetchRemarksChunk(1)) as
+        | SheetPage[]
+        | { data?: SheetPage[]; pagination?: { totalPages?: number } };
+
+      let list: SheetPage[] = [];
+      if (Array.isArray(firstRaw)) {
+        list = firstRaw;
+      } else {
+        const firstItems = Array.isArray(firstRaw?.data) ? firstRaw.data : [];
+        const totalPages = Math.max(
+          1,
+          Number(firstRaw?.pagination?.totalPages) || 1
+        );
+        list = [...firstItems];
+
+        for (let p = 2; p <= totalPages; p += 2) {
+          const batchNums = p + 1 <= totalPages ? [p, p + 1] : [p];
+          const batchResponses = await Promise.all(
+            batchNums.map((num) => fetchRemarksChunk(num))
+          );
+          for (const rawChunk of batchResponses) {
+            const chunkObj = rawChunk as
+              | SheetPage[]
+              | { data?: SheetPage[] };
+            const chunkItems = Array.isArray(chunkObj)
+              ? chunkObj
+              : Array.isArray(chunkObj?.data)
+                ? chunkObj.data
+                : [];
+            list.push(...chunkItems);
+          }
+        }
+      }
+
       setPages(list);
       setTimeout(() => {
         try {
@@ -291,6 +343,7 @@ export default function NotionAdminDashboard() {
     } finally {
       setLoading(false);
       setIsRefreshing(false);
+      setRemarksReady(true);
     }
   };
 
@@ -322,6 +375,7 @@ export default function NotionAdminDashboard() {
           ...(logToDate ? { toDate: logToDate } : {}),
           sortOrder: logSortOrder,
         },
+        timeout: 55000,
       });
       const payload = res.data || {};
       setAssignmentLogs(Array.isArray(payload.data) ? payload.data : []);
@@ -349,8 +403,9 @@ export default function NotionAdminDashboard() {
   ]);
 
   useEffect(() => {
+    if (!remarksReady) return;
     fetchAssignmentLogs();
-  }, [fetchAssignmentLogs]);
+  }, [remarksReady, fetchAssignmentLogs]);
 
   const handleCopy = (phone: string) => {
     if (!phone) return;
@@ -848,8 +903,8 @@ export default function NotionAdminDashboard() {
               key={tab}
               onClick={() => setActiveTab(tab)}
               className={`px-5 py-2 rounded-lg text-xs font-bold transition-all capitalize ${activeTab === tab
-                  ? "bg-white text-indigo-700 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
+                ? "bg-white text-indigo-700 shadow-sm"
+                : "text-slate-600 hover:text-slate-900"
                 }`}
             >
               {tab === "overview" && <><BarChart2 size={13} className="inline mr-1.5 mb-0.5" />Overview</>}
@@ -1160,8 +1215,8 @@ export default function NotionAdminDashboard() {
                               type="button"
                               onClick={() => setSheetsPage(p)}
                               className={`w-7 h-7 rounded-lg text-xs font-bold transition ${p === currentSheetsPage
-                                  ? "bg-indigo-600 text-white shadow-sm"
-                                  : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
+                                ? "bg-indigo-600 text-white shadow-sm"
+                                : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
                                 }`}
                             >
                               {p}
@@ -1260,8 +1315,8 @@ export default function NotionAdminDashboard() {
                 <button
                   onClick={() => { setCallerFilter("All"); setRemarksPage(1); }}
                   className={`px-3 py-1 rounded-xl font-bold transition-all whitespace-nowrap ${callerFilter === "All"
-                      ? "bg-slate-900 text-white shadow-xs"
-                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    ? "bg-slate-900 text-white shadow-xs"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                     }`}
                 >
                   All ({analytics.allRemarks.length})
@@ -1274,8 +1329,8 @@ export default function NotionAdminDashboard() {
                       setRemarksPage(1);
                     }}
                     className={`px-3 py-1 rounded-xl font-semibold transition-all whitespace-nowrap flex items-center gap-1.5 border ${callerFilter === caller.name
-                        ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
-                        : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                      ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                      : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
                       }`}
                   >
                     <span>{caller.name}</span>
@@ -1394,10 +1449,10 @@ export default function NotionAdminDashboard() {
                       <div
                         key={r.id}
                         className={`px-6 py-4 hover:bg-slate-50/80 transition-colors ${isHot
-                            ? "border-l-4 border-emerald-500 bg-emerald-50/15"
-                            : isFollow
-                              ? "border-l-4 border-amber-500 bg-amber-50/15"
-                              : "border-l-4 border-slate-200"
+                          ? "border-l-4 border-emerald-500 bg-emerald-50/15"
+                          : isFollow
+                            ? "border-l-4 border-amber-500 bg-amber-50/15"
+                            : "border-l-4 border-slate-200"
                           }`}
                       >
                         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -1406,10 +1461,10 @@ export default function NotionAdminDashboard() {
                             {/* Initials Avatar */}
                             <div
                               className={`w-10 h-10 rounded-xl flex items-center justify-center font-black text-xs flex-shrink-0 shadow-2xs ${isHot
-                                  ? "bg-emerald-600 text-white"
-                                  : isFollow
-                                    ? "bg-amber-500 text-white"
-                                    : "bg-slate-200 text-slate-700"
+                                ? "bg-emerald-600 text-white"
+                                : isFollow
+                                  ? "bg-amber-500 text-white"
+                                  : "bg-slate-200 text-slate-700"
                                 }`}
                             >
                               {initials}
@@ -1424,10 +1479,10 @@ export default function NotionAdminDashboard() {
                                 {r.disposition && (
                                   <span
                                     className={`text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full border ${isHot
-                                        ? "bg-emerald-100 text-emerald-800 border-emerald-300"
-                                        : isFollow
-                                          ? "bg-amber-100 text-amber-800 border-amber-300"
-                                          : "bg-slate-100 text-slate-700 border-slate-200"
+                                      ? "bg-emerald-100 text-emerald-800 border-emerald-300"
+                                      : isFollow
+                                        ? "bg-amber-100 text-amber-800 border-amber-300"
+                                        : "bg-slate-100 text-slate-700 border-slate-200"
                                       }`}
                                   >
                                     {isHot ? "🔥 " : isFollow ? "⏰ " : ""}
@@ -1580,8 +1635,8 @@ export default function NotionAdminDashboard() {
                           <button
                             onClick={() => setRemarksPage(p)}
                             className={`w-7 h-7 rounded-lg text-xs font-bold transition ${p === currentActionPage
-                                ? "bg-indigo-600 text-white shadow-xs"
-                                : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-100"
+                              ? "bg-indigo-600 text-white shadow-xs"
+                              : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-100"
                               }`}
                           >
                             {p}
@@ -1869,8 +1924,8 @@ export default function NotionAdminDashboard() {
                           <td className="px-5 py-3.5 whitespace-nowrap">
                             <span
                               className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${log.eventType === "Reassigned"
-                                  ? "bg-blue-50 text-blue-700 border-blue-200"
-                                  : "bg-indigo-50 text-indigo-700 border-indigo-200"
+                                ? "bg-blue-50 text-blue-700 border-blue-200"
+                                : "bg-indigo-50 text-indigo-700 border-indigo-200"
                                 }`}
                             >
                               {log.eventType}
@@ -2045,10 +2100,10 @@ function SheetRowTable({
                     <th
                       key={col}
                       className={`px-4 py-3 font-bold text-xs uppercase tracking-wider whitespace-nowrap ${isRemark
-                          ? "text-indigo-600"
-                          : isDisp
-                            ? "text-purple-600"
-                            : "text-slate-500"
+                        ? "text-indigo-600"
+                        : isDisp
+                          ? "text-purple-600"
+                          : "text-slate-500"
                         }`}
                     >
                       {isRemark ? "💬 " : isDisp ? "📌 " : ""}
