@@ -6,6 +6,7 @@ import UserDropdown from "@/components/header/UserDropdown";
 import { useSidebar } from "@/context/SidebarContext";
 import { useAuth } from "@/hooks/useAuth";
 import { ROLES } from "@/config/roles";
+import { isNewYear2027Active } from "@/config/celebrations";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import React, { useState, useEffect, useRef } from "react";
@@ -17,6 +18,7 @@ import {
   Bot,
   Settings,
   Grid3x3,
+  Sparkles,
 } from "lucide-react";
 
 // Maps a route to the title shown on the left of the header.
@@ -220,6 +222,22 @@ const AppHeader: React.FC = () => {
                 <Settings className="h-[17px] w-[17px]" />
               </IconButton>
             </div>
+          )}
+
+          {isMounted && isNewYear2027Active() && (
+            <button
+              type="button"
+              title="Happy New Year 2027 — Click to Celebrate!"
+              aria-label="Happy New Year 2027 — Click to Celebrate"
+              onClick={() => window.dispatchEvent(new Event("trigger-ny-2027"))}
+              className="group hidden sm:inline-flex h-8.5 items-center gap-1.5 rounded-full border border-amber-300/85 bg-gradient-to-r from-amber-50 via-yellow-50 to-indigo-50 px-3 text-xs font-extrabold text-amber-900 shadow-xs hover:border-amber-400 hover:shadow-sm active:scale-95 transition shrink-0"
+            >
+              <span className="ny-balloon-bob inline-flex h-4 w-4 items-center justify-center rounded-full bg-gradient-to-b from-amber-300 to-amber-500 text-[9px] font-black text-slate-950 shadow-2xs">
+                27
+              </span>
+              <span className="tracking-tight whitespace-nowrap">New Year</span>
+              <Sparkles className="h-3.5 w-3.5 text-amber-600 group-hover:rotate-12 transition-transform" />
+            </button>
           )}
 
           <UserDropdown />
